@@ -1,57 +1,82 @@
 # 3D Print Lab Inventory System
 
-A full-stack inventory and print-request management system designed for a school 3D printing lab. The application helps manage filament inventory, track individual spools, monitor 3D printers, and handle print requests while maintaining an auditable history of inventory changes.
+A full-stack inventory and print-request management system for a school 3D printing lab. It manages individual filament spools, 3D printers, print requests, reservations, and an auditable history of inventory changes.
 
-The system uses an event-sourced architecture to ensure inventory quantities and reservations remain accurate, traceable, and consistent.
+The system uses an event-sourced architecture: current inventory and reservations are derived from recorded events rather than maintained as manually edited totals.
 
 ## Project Status
 
-**Version 1.0 — Initial Usable Release (Teacher Handoff)**
+**Version 1.0 — Deployed on Raspberry Pi**
 
-The project has reached its initial usable release, following the development and release sequence outlined in [DESIGN.md](DESIGN.md). Version 1.0 represents the teacher handoff stage, with the goal of deploying the application locally for real-world testing and gathering feedback for future improvements.
+The application is deployed and running on a Raspberry Pi 3 Model B for local use in the 3D printing lab. The Pi acts as a dedicated local host and workstation, allowing the inventory interface to be accessed locally and by other permitted devices on the same network.
 
 ## Features
 
-- **Filament Inventory Management** — Track individual filament spools, including material, color, starting weight, remaining weight, and stock levels.
-- **Inventory History** — Maintain an auditable record of inventory changes through an event-sourced system rather than directly modifying stored quantities.
-- **Print Request Management** — Create and manage print requests with different statuses throughout the printing process.
-- **Filament Reservations** — Reserve filament for print requests while preventing multiple requests from overcommitting available inventory.
-- **Printer Management** — Track 3D printers and manage spool assignments.
-- **Inventory Validation** — Enforce inventory constraints through backend business logic to prevent invalid operations and negative inventory.
-- **Dashboard** — Provide an overview of the lab's inventory and operations.
+- **Filament Inventory Management** — Track individual spools, including material, color, starting weight, remaining weight, and stock levels.
+- **Inventory History** — Maintain an auditable record of inventory changes through an event-sourced system.
+- **Print Request Management** — Create and manage print requests through their workflow statuses.
+- **Filament Reservations** — Reserve filament for print requests while preventing over-commitment.
+- **Printer Management** — Track 3D printers and spool assignments.
+- **Inventory Validation** — Enforce business rules in the backend to prevent invalid operations and negative inventory.
+- **Dashboard** — Provide an overview of lab inventory and operations.
 
 ## Technology Stack
 
 | Component | Technologies |
 |---|---|
 | Backend | Python, FastAPI |
+| ASGI Server | Uvicorn |
 | Database | SQLite |
 | ORM | SQLAlchemy |
 | Frontend | React, TypeScript |
 | Build Tool | Vite |
-| API Communication | REST API |
+| Web Server / Reverse Proxy | Nginx |
+| Process Management | systemd |
+| Browser / Kiosk Interface | Chromium |
+| API Communication | REST API over HTTP |
 
-## Architecture
-
-The application follows a client-server architecture:
+## Application Architecture
 
 - **Frontend:** React and TypeScript provide the user interface and communicate with the backend through API requests.
 - **Backend:** FastAPI handles API endpoints, business logic, request validation, and inventory calculations.
+- **Application Server:** Uvicorn runs the FastAPI application.
 - **Database:** SQLite stores inventory records, print requests, machine information, and event histories. SQLAlchemy manages database interactions.
+- **Web Server:** Nginx serves the compiled frontend and forwards API requests to the backend.
 
 ### Event-Sourced Inventory
 
-Rather than directly storing and modifying current filament quantities, the system records inventory changes as individual events.
+Rather than directly storing and modifying current filament quantities, the system records inventory changes as individual events. Current inventory is calculated from the accumulated history of those events.
 
-Current inventory is calculated from the accumulated history of these events. Reservations are tracked separately from physical inventory changes, allowing the system to distinguish between filament that has been used and filament that has been allocated to pending print requests.
+Reservations are tracked separately from physical inventory changes. This distinguishes filament that has actually been used from filament allocated to pending print requests, and helps prevent over-reservation and inconsistent inventory calculations.
 
-This approach provides a traceable inventory history and helps prevent over-reservation, incorrect inventory calculations, and other inconsistencies.
+## Production Deployment
 
-## Getting Started
+The production application runs on a Raspberry Pi 3 Model B.
+
+| Component | Specification |
+|---|---|
+| Device | Raspberry Pi 3 Model B |
+| Processor | Quad-core ARM Cortex-A53 |
+| Memory | 1 GB RAM |
+| Storage | 64 GB microSD card |
+| Operating System | Raspberry Pi OS 32-bit |
+| Python | 3.13.4 |
+
+The React frontend is built on a separate development computer and the generated production files are transferred to the Pi. Nginx serves the frontend and acts as the entry point for API requests. FastAPI runs under Uvicorn as a systemd-managed service, and SQLite stores application data locally.
+
+The Raspberry Pi desktop is configured to open the application in Chromium kiosk mode, allowing the device to function as a dedicated inventory workstation.
+
+The deployment is intended for local lab use, not direct public-internet exposure. Access from other devices depends on the local network allowing communication with the Raspberry Pi.
+
+For the complete installation procedure, configuration examples, troubleshooting notes, and maintenance instructions, see **[DEPLOYMENT.md](DEPLOYMENT.md)**.
+
+## Getting Started: Local Development
+
+The following instructions are for development on a separate computer. They are not required for ordinary users accessing the deployed Raspberry Pi application.
 
 ### Prerequisites
 
-- Python 3.10+
+- Python compatible with the versions specified by the project dependencies
 - Node.js and npm
 - Git
 
@@ -64,86 +89,56 @@ cd print-lab-inventory
 
 ### 2. Start the Backend
 
-Navigate to the backend directory:
-
 ```bash
 cd backend
+python -m venv .venv
 ```
 
-Create and activate a virtual environment:
+Activate the virtual environment.
 
 **Windows (PowerShell):**
 
 ```powershell
-python -m venv .venv
 .venv\Scripts\Activate.ps1
 ```
 
 **macOS / Linux:**
 
 ```bash
-python -m venv .venv
 source .venv/bin/activate
 ```
 
-Install dependencies:
+Install dependencies and start the development server:
 
 ```bash
-pip install -r requirements.txt
-```
-
-Start the FastAPI development server:
-
-```bash
+python -m pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-The backend will be available at:
+The backend will normally be available at `http://localhost:8000`.
 
-`http://localhost:8000`
-
-Interactive API documentation:
-
-`http://localhost:8000/docs`
+Interactive API documentation: `http://localhost:8000/docs`.
 
 ### 3. Start the Frontend
 
-Open a second terminal and navigate to the frontend directory:
+Open a second terminal:
 
 ```bash
 cd frontend
-```
-
-Install dependencies:
-
-```bash
 npm install
-```
-
-Start the Vite development server:
-
-```bash
 npm run dev
 ```
 
-The frontend will be available at:
-
-`http://localhost:5173`
+Vite will display the local frontend address, normally `http://localhost:5173`.
 
 ## Project Documentation
 
-For additional technical details, see [DESIGN.md](DESIGN.md), which documents the project's:
+- **[DESIGN.md](DESIGN.md)** — Application architecture, domain model, event streams, invariants, business rules, database design, API operations, and production architecture.
+- **[DEPLOYMENT.md](DEPLOYMENT.md)** — Raspberry Pi installation, configuration, deployment, troubleshooting, and maintenance.
 
-- Architecture and design decisions
-- Database schema and domain models
-- Inventory and reservation event streams
-- Core invariants and business rules
-- API operations
-- Transaction and concurrency requirements
-- Testing requirements and release sequence
+## Operational Notes
 
-## Future Development
-
-Version 1.0 establishes the initial usable foundation for the 3D printing lab. Future development will be guided by real-world testing, teacher feedback, and additional requirements identified during use.
-
-Potential areas for continued improvement include usability, deployment, reporting, and additional inventory-management functionality.
+- Do not commit the live SQLite database, virtual environments, local environment files, credentials, or generated secrets.
+- Back up the live database regularly and periodically copy backups off the Raspberry Pi.
+- Test application changes in development before deploying them to the lab system.
+- Local network availability depends on the school's network configuration and device-to-device access policies.
