@@ -91,7 +91,7 @@ def create_machine(
     machine = Machine(
         name=machine_data.name,
         spool_capacity=machine_data.spool_capacity,
-        status="offline",
+        status="open",
     )
     db.add(machine)
     db.commit()

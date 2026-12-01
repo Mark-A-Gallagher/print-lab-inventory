@@ -52,6 +52,10 @@ with engine.begin() as connection:
                     "ADD COLUMN color_count INTEGER NOT NULL DEFAULT 1"
                 )
             )
+        if "machine_id" not in columns:
+            connection.execute(
+                text("ALTER TABLE print_requests ADD COLUMN machine_id INTEGER")
+            )
 
 # Create the FastAPI app instance.
 app = FastAPI(
@@ -64,7 +68,9 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
+        "http://localhost",
         "http://localhost:5173",  # Vite dev server
+        "http://127.0.0.1:5173",  # Vite dev server via 127.0.0.1
         "http://localhost:3000",  # Alternative dev port
     ],
     allow_credentials=True,

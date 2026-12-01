@@ -80,7 +80,11 @@ export const api = {
             method: "POST",
             body: JSON.stringify(payload),
         }),
-
+    updateMachineStatus: (id: number, status: string) =>
+        request<Machine>(`/machines/${id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ status }),
+        }),
     deleteMachine: (id: number) =>
         request<void>(`/machines/${id}`, {
             method: "DELETE",
@@ -124,10 +128,10 @@ export const api = {
                 user_id: "system",
             }),
         }),
-    updateRequestStatus: (requestId: number, status: string) =>
+    updateRequestStatus: (requestId: number, status: string, machineId?: number) =>
         request<PrintRequest>(`/requests/${requestId}/status`, {
             method: "PATCH",
-            body: JSON.stringify({ status }),
+            body: JSON.stringify({ status, machine_id: machineId ?? null }),
         }),
     completeRequest: (requestId: number) =>
         request<PrintRequest>(`/requests/${requestId}/complete`, {

@@ -158,6 +158,7 @@ def test_ticket_uses_entered_number_and_tracks_color_count(client):
 def test_ticket_reservation_lock_status_and_completion(client):
     material_id = _make_material(client)
     spool = _make_spool(client, material_id)
+    machine = _make_machine(client, "Ticket Printer")
 
     ticket_response = client.post(
         "/requests/",
@@ -196,12 +197,22 @@ def test_ticket_reservation_lock_status_and_completion(client):
     assert reservations.status_code == 200
     assert sum(item["amount"] for item in reservations.json()) == 120
 
-    active = client.patch("/requests/3001/status", json={"status": "Printing"})
+    active = client.patch(
+        "/requests/3001/status",
+        json={"status": "Printing", "machine_id": machine["id"]},
+    )
     assert active.status_code == 200, active.text
+    assert active.json()["machine_id"] == machine["id"]
+    assert client.get(f"/machines/{machine['id']}").json()["status"] == "printing"
+    assert (
+        client.get(f"/spools/{spool['id']}").json()["current_machine_id"]
+        == machine["id"]
+    )
 
     complete = client.post("/requests/3001/complete")
     assert complete.status_code == 200, complete.text
     assert complete.json()["status"] == "Complete"
+    assert client.get(f"/machines/{machine['id']}").json()["status"] == "open"
 
     spool_after = client.get(f"/spools/{spool['id']}")
     assert spool_after.status_code == 200
@@ -235,3 +246,42 @@ def test_ticket_reservations_cannot_exceed_total(client):
         json={"spool_id": spool["id"], "amount": 40, "user_id": "system"},
     )
     assert second.status_code == 422
+
+
+def test_activation_rejects_spool_on_another_machine(client):
+    material_id = _make_material(client)
+    spool = _make_spool(client, material_id)
+    first_machine = _make_machine(client, "First Printer")
+    second_machine = _make_machine(client, "Second Printer")
+
+    ticket = client.post(
+        "/requests/",
+        json={
+            "requested_by": "alice",
+            "project_name": "Conflict Print",
+            "material_id": material_id,
+            "amount_grams": 25,
+        },
+    ).json()
+
+    reserved = client.post(
+        f"/requests/{ticket['id']}/reserve",
+        json={"spool_id": spool["id"], "amount": 25, "user_id": "system"},
+    )
+    assert reserved.status_code == 201, reserved.text
+
+    assigned = client.post(
+        f"/spools/{spool['id']}/assign",
+        json={"machine_id": first_machine["id"], "user_id": "system"},
+    )
+    assert assigned.status_code == 204, assigned.text
+
+    activation = client.patch(
+        f"/requests/{ticket['id']}/status",
+        json={"status": "Printing", "machine_id": second_machine["id"]},
+    )
+    assert activation.status_code == 422
+    assert (
+        f"Spool #{spool['id']} is currently on First Printer"
+        in activation.json()["detail"]
+    )

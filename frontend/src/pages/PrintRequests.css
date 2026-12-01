@@ -215,6 +215,35 @@
     opacity: 0.6;
 }
 
+.machine-select-label {
+    display: block;
+    margin-top: 0.75rem;
+    font-size: 0.85rem;
+    font-weight: bold;
+    color: #2c3e50;
+}
+
+.machine-select {
+    width: 100%;
+    margin-top: 0.35rem;
+    padding: 0.55rem;
+    border: 1px solid #bdc3c7;
+    border-radius: 4px;
+    background: white;
+}
+
+.spool-location {
+    display: inline;
+    color: #b7791f;
+    font-weight: 600;
+}
+
+.ticket-machine {
+    margin: 0.75rem 0 0;
+    font-weight: bold;
+    color: #2874a6;
+}
+
 @keyframes fadeIn {
     from {
         opacity: 0;

@@ -22,12 +22,14 @@ class PrintRequestOut(BaseModel):
     amount_grams: int
     color_count: int
     status: PrintRequestStatus
+    machine_id: int | None = None
 
     model_config = {"from_attributes": True}
 
 
 class PrintRequestStatusUpdate(BaseModel):
     status: PrintRequestStatus
+    machine_id: int | None = None
 
 
 class ReservationAllocation(BaseModel):

@@ -39,6 +39,7 @@ export type PrintRequest = {
     amount_grams: number;
     color_count: number;
     status: "Pending" | "Approved" | "Printing" | "Complete" | "Rejected";
+    machine_id: number | null;
 };
 
 export type SpoolCreate = {

@@ -5,12 +5,13 @@ import { api } from "../api/client";
 import ReservationForm from "../components/ReservationForm";
 import Modal from "../components/Modal";
 import PrintRequestForm from "../components/PrintRequestForm";
-import type { PrintRequest, ReservationEvent, Spool } from "../types";
+import type { Machine, PrintRequest, ReservationEvent, Spool } from "../types";
 import "./PrintRequests.css";
 
 export default function PrintRequests() {
     const [requests, setRequests] = useState<PrintRequest[]>([]);
     const [spools, setSpools] = useState<Spool[]>([]);
+    const [machines, setMachines] = useState<Machine[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [selectedRequest, setSelectedRequest] = useState<PrintRequest | null>(
@@ -19,6 +20,7 @@ export default function PrintRequests() {
     const [reservationLoading, setReservationLoading] = useState(false);
     const [showRequestForm, setShowRequestForm] = useState(false);
     const [reservations, setReservations] = useState<Record<number, ReservationEvent[]>>({});
+    const [selectedMachineIds, setSelectedMachineIds] = useState<Record<number, number>>({});
 
     useEffect(() => {
         loadData();
@@ -28,12 +30,14 @@ export default function PrintRequests() {
         try {
             setError(null);
             setLoading(true);
-            const [requestsData, spoolsData] = await Promise.all([
+            const [requestsData, spoolsData, machinesData] = await Promise.all([
                 api.getPrintRequests(),
                 api.getSpools(),
+                api.getMachines(),
             ]);
             setRequests(requestsData);
             setSpools(spoolsData);
+            setMachines(machinesData);
 
             const reservationEntries = await Promise.all(
                 requestsData.map(async (request) => [
@@ -68,10 +72,10 @@ export default function PrintRequests() {
         }
     };
 
-    const handleMoveToActive = async (requestId: number) => {
+    const handleMoveToActive = async (requestId: number, machineId: number) => {
         try {
             setReservationLoading(true);
-            await api.updateRequestStatus(requestId, "Printing");
+            await api.updateRequestStatus(requestId, "Printing", machineId);
             await loadData();
         } catch (err) {
             setError(err instanceof Error ? err.message : "Failed to move ticket to Active");
@@ -153,21 +157,59 @@ export default function PrintRequests() {
                                                         {ticketReservations.map((reservation) => (
                                                             <p key={reservation.id}>
                                                                 Spool #{reservation.spool_id}: {reservation.amount}g
+                                                                {(() => {
+                                                                    const spool = spools.find((item) => item.id === reservation.spool_id);
+                                                                    if (!spool?.current_machine_id) return null;
+                                                                    const currentMachine = machines.find((machine) => machine.id === spool.current_machine_id);
+                                                                    return (
+                                                                        <span className="spool-location">
+                                                                            {" "}— Currently on {currentMachine?.name ?? `Machine #${spool.current_machine_id}`}
+                                                                        </span>
+                                                                    );
+                                                                })()}
                                                             </p>
                                                         ))}
-                                                        <button
-                                                            type="button"
-                                                            className="ticket-action"
-                                                            disabled={reservationLoading}
-                                                            onClick={(event) => {
-                                                                event.stopPropagation();
-                                                                void handleMoveToActive(req.id);
-                                                            }}
-                                                        >
-                                                            Move to Active
-                                                        </button>
                                                     </div>
                                                 )}
+                                                <label className="machine-select-label" htmlFor={`machine-${req.id}`}>
+                                                    Running on
+                                                </label>
+                                                <select
+                                                    id={`machine-${req.id}`}
+                                                    className="machine-select"
+                                                    value={selectedMachineIds[req.id] ?? ""}
+                                                    onChange={(event) =>
+                                                        setSelectedMachineIds((current) => ({
+                                                            ...current,
+                                                            [req.id]: Number(event.target.value),
+                                                        }))
+                                                    }
+                                                    onClick={(event) => event.stopPropagation()}
+                                                >
+                                                    <option value="">Select a machine</option>
+                                                    {machines
+                                                        .filter((machine) =>
+                                                            ["open", "offline", "online"].includes(machine.status.toLowerCase())
+                                                        )
+                                                        .map((machine) => (
+                                                            <option key={machine.id} value={machine.id}>
+                                                                {machine.name}
+                                                            </option>
+                                                        ))}
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    className="ticket-action"
+                                                    disabled={reservationLoading || !selectedMachineIds[req.id]}
+                                                    onClick={async (event) => {
+                                                        event.stopPropagation();
+                                                        if (selectedMachineIds[req.id]) {
+                                                            await handleMoveToActive(req.id, selectedMachineIds[req.id]);
+                                                        }
+                                                    }}
+                                                >
+                                                    Move to Active
+                                                </button>
                                             </div>
                                         );
                                     })}
@@ -200,6 +242,11 @@ export default function PrintRequests() {
                                                             </p>
                                                         ))}
                                                     </div>
+                                                )}
+                                                {req.machine_id && (
+                                                    <p className="ticket-machine">
+                                                        Running on: {machines.find((machine) => machine.id === req.machine_id)?.name ?? `Machine #${req.machine_id}`}
+                                                    </p>
                                                 )}
                                                 <button
                                                     type="button"

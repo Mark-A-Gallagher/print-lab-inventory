@@ -54,6 +54,22 @@
     color: #e74c3c;
 }
 
+.status-printing {
+    background-color: #d6eaf8;
+    color: #2874a6;
+}
+
+.status-open,
+.status-online {
+    background-color: #d5f4e6;
+    color: #16a085;
+}
+
+.status-out_of_order {
+    background-color: #fadbd8;
+    color: #c0392b;
+}
+
 .machine-info {
     color: #2c3e50;
 }
@@ -124,6 +140,9 @@
     margin-top: 1rem;
     padding-top: 1rem;
     border-top: 1px solid #ecf0f1;
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
 }
 
 .btn-remove-spool,
@@ -133,6 +152,16 @@
     border: 1px solid #e74c3c;
     background: white;
     color: #e74c3c;
+    cursor: pointer;
+    font-size: 0.85rem;
+}
+
+.btn-out-of-order {
+    padding: 0.4rem 0.9rem;
+    border-radius: 4px;
+    border: 1px solid #f39c12;
+    background: white;
+    color: #d68910;
     cursor: pointer;
     font-size: 0.85rem;
 }
@@ -147,8 +176,14 @@
     color: white;
 }
 
+.btn-out-of-order:hover:not(:disabled) {
+    background: #f39c12;
+    color: white;
+}
+
 .btn-remove-spool:disabled,
-.btn-delete-machine:disabled {
+.btn-delete-machine:disabled,
+.btn-out-of-order:disabled {
     opacity: 0.5;
     cursor: not-allowed;
 }

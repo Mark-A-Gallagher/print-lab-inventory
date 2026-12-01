@@ -64,3 +64,8 @@ class PrintRequest(Base):
 
     # Number of different filament colors/spools allocated to this project.
     color_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    # Machine currently assigned to an active print ticket.
+    machine_id: Mapped[int | None] = mapped_column(
+        ForeignKey("machines.id"), nullable=True, default=None
+    )

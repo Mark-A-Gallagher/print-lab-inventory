@@ -66,6 +66,11 @@ export default function Machines() {
         return runAction(() => api.deleteMachine(machine.id));
     };
 
+    const handleToggleOutOfOrder = (machine: Machine) => {
+        const nextStatus = machine.status.toLowerCase() === "out_of_order" ? "open" : "out_of_order";
+        return runAction(() => api.updateMachineStatus(machine.id, nextStatus).then(() => undefined));
+    };
+
     return (
         <>
             <div className="machines">
@@ -141,14 +146,19 @@ export default function Machines() {
 
                                     <div className="machine-actions">
                                         <button
+                                            className="btn-out-of-order"
+                                            onClick={() => handleToggleOutOfOrder(machine)}
+                                            disabled={busy || machine.status.toLowerCase() === "printing"}
+                                        >
+                                            {machine.status.toLowerCase() === "out_of_order"
+                                                ? "Mark Open"
+                                                : "Mark Out of Order"}
+                                        </button>
+                                        <button
                                             className="btn-delete-machine"
                                             onClick={() => handleDeleteMachine(machine)}
                                             disabled={busy || assignedSpools.length > 0}
-                                            title={
-                                                assignedSpools.length > 0
-                                                    ? "Remove the filament first"
-                                                    : "Remove this printer"
-                                            }
+                                            title={assignedSpools.length > 0 ? "Remove the filament first" : "Remove this printer"}
                                         >
                                             Remove printer
                                         </button>

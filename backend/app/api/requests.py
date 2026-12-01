@@ -12,7 +12,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import PrintRequest, Spool
+from app.models import (
+    InventoryEvent,
+    InventoryEventType,
+    Machine,
+    PrintRequest,
+    PrintRequestStatus,
+    Spool,
+)
 from app.schemas.request import (
     PrintRequestCreate,
     PrintRequestOut,
@@ -28,6 +35,7 @@ from app.services.reservations import (
     get_active_reservations_for_request,
     release_reservation,
 )
+from app.services.inventory import get_current_machine
 
 router = APIRouter()
 
@@ -105,6 +113,7 @@ def create_request(
         amount_grams=print_request.amount_grams,
         color_count=print_request.color_count,
         status=print_request.status,
+        machine_id=print_request.machine_id,
     )
 
 
@@ -127,6 +136,7 @@ def list_requests(db: Session = Depends(get_db)) -> list[PrintRequestOut]:  # no
             amount_grams=r.amount_grams,
             color_count=r.color_count,
             status=r.status,
+            machine_id=r.machine_id,
         )
         for r in requests
     ]
@@ -165,6 +175,7 @@ def get_request(
         amount_grams=print_request.amount_grams,
         color_count=print_request.color_count,
         status=print_request.status,
+        machine_id=print_request.machine_id,
     )
 
 
@@ -360,14 +371,91 @@ def update_request_status(
     if not print_request:
         raise HTTPException(status_code=404, detail="Print request not found")
 
-    if status_data.status.value in (
-        "Approved",
-        "Printing",
-    ) and not get_active_reservations_for_request(db, request_id):
-        raise HTTPException(
-            status_code=422,
-            detail="A ticket must have reservations before it can move to Active.",
+    if status_data.status.value in ("Approved", "Printing"):
+        active_reservations = get_active_reservations_for_request(db, request_id)
+        if not active_reservations:
+            raise HTTPException(
+                status_code=422,
+                detail="A ticket must have reservations before it can move to Active.",
+            )
+        if status_data.machine_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Select a machine before moving this ticket to Active.",
+            )
+
+        machine = db.get(Machine, status_data.machine_id)
+        if not machine or machine.status == "retired":
+            raise HTTPException(status_code=404, detail="Machine not found")
+        if machine.status == "out_of_order":
+            raise HTTPException(status_code=422, detail="That machine is out of order.")
+
+        already_printing = (
+            db.query(PrintRequest)
+            .filter(
+                PrintRequest.id != request_id,
+                PrintRequest.machine_id == machine.id,
+                PrintRequest.status.in_(
+                    [PrintRequestStatus.PRINTING, PrintRequestStatus.APPROVED]
+                ),
+            )
+            .first()
         )
+        if already_printing:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Machine {machine.name} is already assigned to ticket #{already_printing.id}.",
+            )
+
+        reserved_spool_ids = sorted(
+            {reservation.spool_id for reservation in active_reservations}
+        )
+        spools_to_assign: list[int] = []
+
+        for spool_id in reserved_spool_ids:
+            current_machine_id = get_current_machine(db, spool_id)
+            if current_machine_id is None:
+                spools_to_assign.append(spool_id)
+                continue
+
+            if current_machine_id != machine.id:
+                current_machine = db.get(Machine, current_machine_id)
+                machine_name = (
+                    current_machine.name
+                    if current_machine
+                    else f"Machine #{current_machine_id}"
+                )
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Spool #{spool_id} is currently on {machine_name}.",
+                )
+
+        assigned_count = sum(
+            1
+            for spool in db.query(Spool).all()
+            if get_current_machine(db, spool.id) == machine.id
+        )
+        final_spool_count = assigned_count + len(spools_to_assign)
+        if final_spool_count > machine.spool_capacity:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Machine {machine.name} is full ({machine.spool_capacity} spool slots).",
+            )
+
+        for spool_id in spools_to_assign:
+            db.add(
+                InventoryEvent(
+                    spool_id=spool_id,
+                    event_type=InventoryEventType.ASSIGNED_TO_MACHINE,
+                    quantity_change=None,
+                    machine_id=machine.id,
+                    user_id="system",
+                    related_request_id=request_id,
+                )
+            )
+
+        print_request.machine_id = machine.id
+        machine.status = "printing"
 
     print_request.status = status_data.status
     db.commit()
@@ -381,6 +469,7 @@ def update_request_status(
         amount_grams=print_request.amount_grams,
         color_count=print_request.color_count,
         status=print_request.status,
+        machine_id=print_request.machine_id,
     )
 
 
@@ -441,4 +530,5 @@ def complete_request(
         amount_grams=print_request.amount_grams,
         color_count=print_request.color_count,
         status=print_request.status,
+        machine_id=print_request.machine_id,
     )

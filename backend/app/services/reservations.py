@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     InventoryEvent,
     InventoryEventType,
+    Machine,
     PrintRequest,
     PrintRequestStatus,
     ReservationEvent,
@@ -433,6 +434,10 @@ def complete_print_request(
             )
 
         print_request.status = PrintRequestStatus.COMPLETE
+        if print_request.machine_id is not None:
+            machine = db.get(Machine, print_request.machine_id)
+            if machine is not None and machine.status == "printing":
+                machine.status = "open"
         db.commit()
     except Exception:
         db.rollback()
