@@ -14,6 +14,12 @@ class PrintRequestCreate(BaseModel):
     color_count: int = Field(default=1, ge=1, le=20)
 
 
+class SpoolReplacement(BaseModel):
+    original_spool_id: int
+    replacement_spool_id: int
+    amount: float
+
+
 class PrintRequestOut(BaseModel):
     id: int
     requested_by: str
@@ -23,6 +29,8 @@ class PrintRequestOut(BaseModel):
     color_count: int
     status: PrintRequestStatus
     machine_id: int | None = None
+    spool_replacements: list[SpoolReplacement] = []
+    waiting_reason: str | None = None
 
     model_config = {"from_attributes": True}
 

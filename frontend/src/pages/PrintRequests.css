@@ -244,6 +244,15 @@
     color: #2874a6;
 }
 
+.reservation-notice {
+    margin-bottom: 1rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid #16a085;
+    border-radius: 8px;
+    background: #d5f4e6;
+    color: #117864;
+}
+
 @keyframes fadeIn {
     from {
         opacity: 0;

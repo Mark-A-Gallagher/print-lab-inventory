@@ -10,12 +10,14 @@ from app.models import (
     InventoryEvent,
     InventoryEventType,
     Machine,
+    Material,
     PrintRequest,
     PrintRequestStatus,
     ReservationEvent,
     ReservationEventType,
+    Spool,
 )
-from app.services.inventory import get_current_weight
+from app.services.inventory import get_current_machine, get_current_weight
 
 
 def get_reserved_amount(db: Session, spool_id: int) -> float:
@@ -385,8 +387,8 @@ def complete_print_request(
     db: Session,
     print_request_id: int,
     user_id: str,
-) -> None:
-    """Complete a printing ticket and fulfill all active spool reservations atomically."""
+) -> list[dict]:
+    """Complete an active ticket, revalidating and replacing reservations first."""
     print_request = db.get(PrintRequest, print_request_id)
     if print_request is None:
         raise ValueError(f"Print request {print_request_id} does not exist.")
@@ -398,6 +400,14 @@ def complete_print_request(
         raise ValueError(
             f"Ticket {print_request_id} must be active before it can be completed."
         )
+
+    target_machine_id = print_request.machine_id or 0
+    replacements = revalidate_and_replace_reservations(
+        db=db,
+        print_request_id=print_request_id,
+        target_machine_id=target_machine_id,
+        user_id=user_id,
+    )
 
     active = get_active_reservations_for_request(db, print_request_id)
     if not active:
@@ -439,6 +449,146 @@ def complete_print_request(
             if machine is not None and machine.status == "printing":
                 machine.status = "open"
         db.commit()
+        return replacements
     except Exception:
         db.rollback()
         raise
+
+
+def _spool_has_active_reservation_for_other_ticket(
+    db: Session, spool_id: int, print_request_id: int
+) -> bool:
+    created = (
+        db.query(ReservationEvent)
+        .filter(
+            ReservationEvent.spool_id == spool_id,
+            ReservationEvent.print_request_id != print_request_id,
+            ReservationEvent.event_type == ReservationEventType.RESERVATION_CREATED,
+        )
+        .all()
+    )
+    return any(
+        _get_reservation_status(db, reservation.id) == "active"
+        for reservation in created
+    )
+
+
+def revalidate_and_replace_reservations(
+    db: Session,
+    print_request_id: int,
+    target_machine_id: int,
+    user_id: str = "system",
+) -> list[dict]:
+    """
+    Revalidate a ticket's active reservations before activation or fulfillment.
+
+    An unavailable reservation is one whose spool is assigned to a different
+    machine, lacks enough filament, or is reserved by another ticket. When
+    possible, the original reservation is replaced by an append-only RELEASE
+    followed by a CREATED event for the same amount on a compatible spool.
+    """
+    active = get_active_reservations_for_request(db, print_request_id)
+    replacements: list[dict] = []
+    planned: list[tuple[ReservationEvent, int]] = []
+
+    for reservation in active:
+        original = db.get(Spool, reservation.spool_id)
+        if original is None:
+            raise ValueError(
+                f"Spool #{reservation.spool_id} reserved by ticket {print_request_id} no longer exists."
+            )
+
+        original_material = db.get(Material, original.material_id)
+        if original_material is None:
+            raise ValueError(
+                f"Spool #{reservation.spool_id} has no valid filament material."
+            )
+
+        current_machine_id = get_current_machine(db, original.id)
+        usable = (
+            get_available(db, original.id) >= reservation.amount
+            and current_machine_id in (None, target_machine_id)
+            and not _spool_has_active_reservation_for_other_ticket(
+                db, original.id, print_request_id
+            )
+        )
+
+        if usable:
+            continue
+
+        reason = ""
+        if get_available(db, original.id) < reservation.amount:
+            reason = f"spool #{original.id} has insufficient available filament"
+        elif current_machine_id not in (None, target_machine_id):
+            reason = f"spool #{original.id} is already being used on another machine"
+        else:
+            reason = f"spool #{original.id} is reserved by another ticket"
+
+        candidate = None
+        for spool in db.query(Spool).order_by(Spool.id).all():
+            if spool.id == original.id:
+                continue
+            material = db.get(Material, spool.material_id)
+            if material is None:
+                continue
+            same_type = (
+                material.name.strip().lower() == original_material.name.strip().lower()
+            )
+            same_color = (material.color or "").strip().lower() == (
+                original_material.color or ""
+            ).strip().lower()
+            if not (same_type and same_color):
+                continue
+
+            candidate_machine_id = get_current_machine(db, spool.id)
+            if candidate_machine_id not in (None, target_machine_id):
+                continue
+            if get_available(db, spool.id) < reservation.amount:
+                continue
+            if _spool_has_active_reservation_for_other_ticket(
+                db, spool.id, print_request_id
+            ):
+                continue
+
+            candidate = spool
+            break
+
+        if candidate is None:
+            raise ValueError(
+                f"Cannot proceed with ticket #{print_request_id}: {reason}, "
+                f"and no compatible spool with enough available filament was found. "
+                "The ticket will remain Pending until a suitable spool becomes available."
+            )
+
+        planned.append((reservation, candidate.id))
+        replacements.append(
+            {
+                "original_spool_id": original.id,
+                "replacement_spool_id": candidate.id,
+                "amount": reservation.amount,
+            }
+        )
+
+    for reservation, replacement_spool_id in planned:
+        db.add(
+            ReservationEvent(
+                spool_id=reservation.spool_id,
+                print_request_id=print_request_id,
+                event_type=ReservationEventType.RESERVATION_RELEASED,
+                amount=reservation.amount,
+                user_id=user_id,
+                related_event_id=reservation.id,
+            )
+        )
+        db.add(
+            ReservationEvent(
+                spool_id=replacement_spool_id,
+                print_request_id=print_request_id,
+                event_type=ReservationEventType.RESERVATION_CREATED,
+                amount=reservation.amount,
+                user_id=user_id,
+            )
+        )
+
+    db.flush()
+    return replacements

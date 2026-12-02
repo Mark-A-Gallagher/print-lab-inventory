@@ -281,7 +281,91 @@ def test_activation_rejects_spool_on_another_machine(client):
         json={"status": "Printing", "machine_id": second_machine["id"]},
     )
     assert activation.status_code == 422
-    assert (
-        f"Spool #{spool['id']} is currently on First Printer"
-        in activation.json()["detail"]
+    assert "already being used on another machine" in activation.json()["detail"]
+    assert "remain Pending" in activation.json()["detail"]
+
+
+def test_activation_automatically_replaces_spool_used_by_another_machine(client):
+    red_pla = _make_material(client, name="PLA", color="Red")
+    original = _make_spool(client, red_pla)
+    replacement = _make_spool(client, red_pla)
+    machine_one = _make_machine(client, "Printer One")
+    machine_two = _make_machine(client, "Printer Two")
+
+    client.post(
+        f"/spools/{original['id']}/assign",
+        json={"machine_id": machine_one["id"], "user_id": "system"},
     )
+
+    ticket = client.post(
+        "/requests/",
+        json={
+            "requested_by": "alice",
+            "project_name": "Substitution Test",
+            "material_id": red_pla,
+            "amount_grams": 100,
+        },
+    ).json()
+    reserve = client.post(
+        f"/requests/{ticket['id']}/reserve",
+        json={"spool_id": original["id"], "amount": 100, "user_id": "system"},
+    )
+    assert reserve.status_code == 201, reserve.text
+
+    response = client.patch(
+        f"/requests/{ticket['id']}/status",
+        json={"status": "Printing", "machine_id": machine_two["id"]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["spool_replacements"] == [
+        {
+            "original_spool_id": original["id"],
+            "replacement_spool_id": replacement["id"],
+            "amount": 100.0,
+        }
+    ]
+    active = client.get(f"/requests/{ticket['id']}/reservations").json()
+    assert [(item["spool_id"], item["amount"]) for item in active] == [
+        (replacement["id"], 100.0)
+    ]
+
+
+def test_activation_keeps_ticket_pending_when_no_compatible_spool_exists(client):
+    red_pla = _make_material(client, name="PLA", color="Red")
+    blue_petg = _make_material(client, name="PETG", color="Blue")
+    original = _make_spool(client, red_pla)
+    incompatible = _make_spool(client, blue_petg)
+    machine_one = _make_machine(client, "Printer One")
+    machine_two = _make_machine(client, "Printer Two")
+
+    client.post(
+        f"/spools/{original['id']}/assign",
+        json={"machine_id": machine_one["id"], "user_id": "system"},
+    )
+
+    ticket = client.post(
+        "/requests/",
+        json={
+            "requested_by": "bob",
+            "project_name": "Waiting Ticket",
+            "material_id": red_pla,
+            "amount_grams": 100,
+        },
+    ).json()
+    reserve = client.post(
+        f"/requests/{ticket['id']}/reserve",
+        json={"spool_id": original["id"], "amount": 100, "user_id": "system"},
+    )
+    assert reserve.status_code == 201, reserve.text
+
+    response = client.patch(
+        f"/requests/{ticket['id']}/status",
+        json={"status": "Printing", "machine_id": machine_two["id"]},
+    )
+
+    assert response.status_code == 422
+    assert "already being used on another machine" in response.json()["detail"]
+    assert "remain Pending" in response.json()["detail"]
+    assert client.get(f"/requests/{ticket['id']}").json()["status"] == "Pending"
+    assert incompatible["id"] != original["id"]

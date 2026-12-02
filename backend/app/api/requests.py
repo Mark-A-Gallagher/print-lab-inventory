@@ -34,6 +34,7 @@ from app.services.reservations import (
     fulfill_reservation,
     get_active_reservations_for_request,
     release_reservation,
+    revalidate_and_replace_reservations,
 )
 from app.services.inventory import get_current_machine
 
@@ -371,6 +372,8 @@ def update_request_status(
     if not print_request:
         raise HTTPException(status_code=404, detail="Print request not found")
 
+    replacements: list[dict] = []
+
     if status_data.status.value in ("Approved", "Printing"):
         active_reservations = get_active_reservations_for_request(db, request_id)
         if not active_reservations:
@@ -407,6 +410,18 @@ def update_request_status(
                 detail=f"Machine {machine.name} is already assigned to ticket #{already_printing.id}.",
             )
 
+        try:
+            replacements = revalidate_and_replace_reservations(
+                db=db,
+                print_request_id=request_id,
+                target_machine_id=machine.id,
+                user_id="system",
+            )
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc))
+
+        active_reservations = get_active_reservations_for_request(db, request_id)
         reserved_spool_ids = sorted(
             {reservation.spool_id for reservation in active_reservations}
         )
@@ -470,6 +485,8 @@ def update_request_status(
         color_count=print_request.color_count,
         status=print_request.status,
         machine_id=print_request.machine_id,
+        spool_replacements=replacements,
+        waiting_reason=None,
     )
 
 
@@ -517,7 +534,7 @@ def complete_request(
         raise HTTPException(status_code=404, detail="Print request not found")
 
     try:
-        complete_print_request(db, request_id, "system")
+        replacements = complete_print_request(db, request_id, "system")
         db.refresh(print_request)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -531,4 +548,6 @@ def complete_request(
         color_count=print_request.color_count,
         status=print_request.status,
         machine_id=print_request.machine_id,
+        spool_replacements=replacements,
+        waiting_reason=None,
     )

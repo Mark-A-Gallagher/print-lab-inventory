@@ -6,6 +6,7 @@ import ReservationForm from "../components/ReservationForm";
 import Modal from "../components/Modal";
 import PrintRequestForm from "../components/PrintRequestForm";
 import type { Machine, PrintRequest, ReservationEvent, Spool } from "../types";
+import { formatReplacementNotice } from "../utils/reservationMessages";
 import "./PrintRequests.css";
 
 export default function PrintRequests() {
@@ -14,6 +15,7 @@ export default function PrintRequests() {
     const [machines, setMachines] = useState<Machine[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
     const [selectedRequest, setSelectedRequest] = useState<PrintRequest | null>(
         null
     );
@@ -75,7 +77,12 @@ export default function PrintRequests() {
     const handleMoveToActive = async (requestId: number, machineId: number) => {
         try {
             setReservationLoading(true);
-            await api.updateRequestStatus(requestId, "Printing", machineId);
+            setNotice(null);
+            setError(null);
+            const updated = await api.updateRequestStatus(requestId, "Printing", machineId);
+            if (updated.spool_replacements?.length) {
+                setNotice(formatReplacementNotice(updated.spool_replacements, "activated"));
+            }
             await loadData();
         } catch (err) {
             setError(err instanceof Error ? err.message : "Failed to move ticket to Active");
@@ -87,7 +94,12 @@ export default function PrintRequests() {
     const handleComplete = async (requestId: number) => {
         try {
             setReservationLoading(true);
-            await api.completeRequest(requestId);
+            setNotice(null);
+            setError(null);
+            const updated = await api.completeRequest(requestId);
+            if (updated.spool_replacements?.length) {
+                setNotice(formatReplacementNotice(updated.spool_replacements, "completed"));
+            }
             await loadData();
             setSelectedRequest(null);
         } catch (err) {
@@ -112,6 +124,7 @@ export default function PrintRequests() {
     return (
         <>
             <div className="print-requests">
+                {notice && <div className="reservation-notice" role="status">{notice}</div>}
                 <div className="print-requests-header">
                     <h1>Print Requests</h1>
                     <button

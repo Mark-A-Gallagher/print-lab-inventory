@@ -40,6 +40,8 @@ export type PrintRequest = {
     color_count: number;
     status: "Pending" | "Approved" | "Printing" | "Complete" | "Rejected";
     machine_id: number | null;
+    spool_replacements?: SpoolReplacement[];
+    waiting_reason?: string | null;
 };
 
 export type SpoolCreate = {
@@ -94,4 +96,10 @@ export type ReservationEvent = {
     user_id: string;
     related_event_id?: number | null;
     created_at: string;
+};
+
+export type SpoolReplacement = {
+    original_spool_id: number;
+    replacement_spool_id: number;
+    amount: number;
 };
