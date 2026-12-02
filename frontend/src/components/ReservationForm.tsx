@@ -35,7 +35,7 @@ export default function ReservationForm({
     const compatibleSpools = availableSpools.filter((spool) =>
         !request.material_type ||
         (spool.material_type || "").trim().toLowerCase() ===
-            request.material_type.trim().toLowerCase()
+        request.material_type.trim().toLowerCase()
     );
 
     const validAllocations = allocations.every((allocation) => {

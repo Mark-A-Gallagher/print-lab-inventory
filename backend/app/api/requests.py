@@ -171,10 +171,14 @@ def get_request(
     Raises:
         HTTPException 404: If the print request does not exist
     """
-    print_request = db.query(PrintRequest).filter(
-        PrintRequest.id == request_id,
-        PrintRequest.is_deleted.is_(False),
-    ).first()
+    print_request = (
+        db.query(PrintRequest)
+        .filter(
+            PrintRequest.id == request_id,
+            PrintRequest.is_deleted.is_(False),
+        )
+        .first()
+    )
     if not print_request:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -630,14 +634,25 @@ def update_request(
     )
 
 
-def _resolve_ticket_material(db: Session, material_id: int | None, material_type: str | None, material_color: str | None):
+def _resolve_ticket_material(
+    db: Session,
+    material_id: int | None,
+    material_type: str | None,
+    material_color: str | None,
+):
     from app.models import Material
 
     if material_type is not None:
         if material_type not in FILAMENT_TYPES:
-            raise HTTPException(status_code=422, detail=f"Unsupported filament type: {material_type}")
+            raise HTTPException(
+                status_code=422, detail=f"Unsupported filament type: {material_type}"
+            )
         color = None
-        material = db.query(Material).filter(Material.name == material_type, Material.color == color).first()
+        material = (
+            db.query(Material)
+            .filter(Material.name == material_type, Material.color == color)
+            .first()
+        )
         if material is None:
             material = Material(name=material_type, color=color)
             db.add(material)
@@ -649,7 +664,11 @@ def _resolve_ticket_material(db: Session, material_id: int | None, material_type
         if material is not None:
             return material
 
-    material = db.query(Material).filter(Material.name == "Unspecified", Material.color.is_(None)).first()
+    material = (
+        db.query(Material)
+        .filter(Material.name == "Unspecified", Material.color.is_(None))
+        .first()
+    )
     if material is None:
         material = Material(name="Unspecified", color=None)
         db.add(material)

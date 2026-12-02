@@ -136,7 +136,8 @@ def create_reservation(
         and ticket_material.name.strip().lower() not in ("unspecified", "unknown")
         and (
             spool_material is None
-            or spool_material.name.strip().lower() != ticket_material.name.strip().lower()
+            or spool_material.name.strip().lower()
+            != ticket_material.name.strip().lower()
         )
     ):
         spool_type = spool_material.name if spool_material else "Unknown"
@@ -381,7 +382,8 @@ def create_reservation_batch(
             and ticket_material.name.strip().lower() not in ("unspecified", "unknown")
             and (
                 spool_material is None
-                or spool_material.name.strip().lower() != ticket_material.name.strip().lower()
+                or spool_material.name.strip().lower()
+                != ticket_material.name.strip().lower()
             )
         ):
             spool_type = spool_material.name if spool_material else "Unknown"
