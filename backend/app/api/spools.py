@@ -30,6 +30,7 @@ from app.services.inventory import (
     remove_from_machine,
 )
 from app.services.reservations import get_available, get_reserved_amount
+from app.services.id_allocation import lowest_available_spool_id
 
 router = APIRouter()
 
@@ -78,6 +79,11 @@ def create_spool(
     """
     from app.models import InventoryEvent
 
+    if spool_data.id is None:
+        spool_id = lowest_available_spool_id(db)
+    else:
+        spool_id = spool_data.id
+
     if spool_data.id is not None:
         existing_spool = db.get(Spool, spool_data.id)
         if existing_spool is not None:
@@ -124,7 +130,7 @@ def create_spool(
 
     # Create the Spool row
     spool = Spool(
-        id=spool_data.id,
+        id=spool_id,
         material_id=material.id,
         original_weight=spool_data.original_weight,
         empty_spool_weight=spool_data.empty_spool_weight,
@@ -145,6 +151,13 @@ def create_spool(
 
     # Build the response with derived fields
     return _to_spool_out(db, spool)
+
+
+@router.get("/next-id")
+def get_next_spool_id(db: Session = Depends(get_db)) -> dict:
+    from app.services.id_allocation import lowest_available_spool_id
+
+    return {"id": lowest_available_spool_id(db)}
 
 
 @router.get("/", response_model=list[SpoolOut])

@@ -628,3 +628,58 @@ def test_deleted_ticket_id_can_be_reused(client):
     assert recreated.json()["id"] == 77
     assert recreated.json()["requested_by"] == "bob"
     assert recreated.json()["status"] == "Pending"
+
+
+def test_spool_ids_use_lowest_available_gap(client):
+    material_id = _make_material(client)
+    one = _make_spool(client, material_id, id=1)
+    three = _make_spool(client, material_id, id=3)
+
+    created = _make_spool(client, material_id)
+    assert created["id"] == 2
+
+
+def test_spool_ids_continue_after_consecutive_ids(client):
+    material_id = _make_material(client)
+    for spool_id in (1, 2, 3):
+        _make_spool(client, material_id, id=spool_id)
+
+    created = _make_spool(client, material_id)
+    assert created["id"] == 4
+
+
+def test_deleted_spool_id_is_reused_for_lowest_gap(client):
+    material_id = _make_material(client)
+    _make_spool(client, material_id, id=1)
+    _make_spool(client, material_id, id=2)
+
+    assert client.delete("/spools/1").status_code == 204
+    created = _make_spool(client, material_id)
+    assert created["id"] == 1
+
+
+def test_ticket_ids_use_lowest_available_gap(client):
+    material_id = _make_material(client)
+    first = client.post("/requests/", json={"id": 1, "requested_by": "a", "project_name": "A", "material_id": material_id, "amount_grams": 10}).json()
+    third = client.post("/requests/", json={"id": 3, "requested_by": "c", "project_name": "C", "material_id": material_id, "amount_grams": 10}).json()
+
+    second = client.post("/requests/", json={"requested_by": "b", "project_name": "B", "material_id": material_id, "amount_grams": 10})
+    assert second.status_code == 201, second.text
+    assert second.json()["id"] == 2
+
+
+def test_empty_and_consecutive_id_allocation(client):
+    material_id = _make_material(client)
+
+    first_spool = _make_spool(client, material_id)
+    assert first_spool["id"] == 1
+
+    for spool_id in (2, 3):
+        _make_spool(client, material_id, id=spool_id)
+
+    fourth_spool = _make_spool(client, material_id)
+    assert fourth_spool["id"] == 4
+
+    first_ticket = client.post("/requests/", json={"requested_by": "a", "project_name": "A", "material_id": material_id, "amount_grams": 10})
+    assert first_ticket.status_code == 201
+    assert first_ticket.json()["id"] == 1

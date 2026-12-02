@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../api/client";
 import "./SpoolForm.css";
 
@@ -18,6 +18,12 @@ export default function SpoolForm({ onSuccess, onCancel }: SpoolFormProps) {
         empty_spool_weight: 100,
         low_stock_threshold: 200,
     });
+
+    useEffect(() => {
+        api.getNextSpoolId()
+            .then(({ id }) => setFormData((current) => ({ ...current, id })))
+            .catch(() => undefined);
+    }, []);
 
     const handleChange = (
         e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
@@ -43,7 +49,6 @@ export default function SpoolForm({ onSuccess, onCancel }: SpoolFormProps) {
 
         try {
             await api.createSpool({
-                id: formData.id,
                 material_type: formData.material_type || null,
                 color: formData.color || null,
                 original_weight: formData.original_weight,
@@ -70,6 +75,7 @@ export default function SpoolForm({ onSuccess, onCancel }: SpoolFormProps) {
                     value={formData.id}
                     onChange={handleChange}
                     required
+                    readOnly
                 />
             </div>
 

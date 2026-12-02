@@ -289,3 +289,119 @@ def test_two_simultaneous_reservations_cannot_overbook(tmp_path, monkeypatch):
     # Clean up the test database.
     Base.metadata.drop_all(engine)
     engine.dispose()
+
+
+def test_two_simultaneous_spool_creations_get_unique_ids(tmp_path):
+    """
+    Test that two simultaneous spool creation attempts result in
+    spools being assigned unique IDs, even when the ID allocation
+    happens concurrently.
+
+    This test follows the standard "Arrange / Act / Assert" pattern:
+
+        - Arrange: create a material and prepare to create two spools
+          simultaneously.
+
+        - Act: run both spool creation attempts simultaneously.
+
+        - Assert: both spools are created with unique IDs.
+
+    If both spools receive the same ID, the application has a
+    check-then-insert race condition in the ID allocation logic.
+    """
+
+    # ------------------------------------------------------------------
+    # Arrange
+    # ------------------------------------------------------------------
+
+    # Create a temporary SQLite database file.
+    #
+    # We use a file-based database instead of the normal in-memory
+    # database because each thread needs its own independent SQLAlchemy
+    # session and connection.
+    database_path = tmp_path / "spool_id_concurrency.db"
+
+    engine = create_engine(
+        f"sqlite:///{database_path}",
+        connect_args={"check_same_thread": False},
+    )
+    configure_sqlite_locking(engine)
+
+    # Create all database tables.
+    Base.metadata.create_all(engine)
+
+    # Create a session factory for this test database.
+    TestSessionLocal = sessionmaker(
+        autocommit=False,
+        autoflush=False,
+        bind=engine,
+    )
+
+    setup = TestSessionLocal()
+    try:
+        # Create the material.
+        material = Material(name="PLA", color="Red")
+        setup.add(material)
+        setup.commit()
+
+        material_id = material.id
+
+    finally:
+        setup.close()
+
+    allocated_ids = []
+    failures = []
+    result_lock = threading.Lock()
+
+    def create_spool():
+        db = TestSessionLocal()
+        try:
+            from app.services.id_allocation import lowest_available_spool_id
+
+            spool_id = lowest_available_spool_id(db)
+            spool = Spool(
+                id=spool_id,
+                material_id=material_id,
+                original_weight=1000,
+                empty_spool_weight=100,
+                low_stock_threshold=200,
+            )
+            db.add(spool)
+            db.commit()
+            with result_lock:
+                allocated_ids.append(spool_id)
+        except Exception as exc:
+            with result_lock:
+                failures.append(exc)
+        finally:
+            db.close()
+
+    # Create two threads to simulate simultaneous spool creation.
+    thread_one = threading.Thread(target=create_spool)
+    thread_two = threading.Thread(target=create_spool)
+
+    # ------------------------------------------------------------------
+    # Act
+    # ------------------------------------------------------------------
+
+    # Start both spool creation attempts.
+    thread_one.start()
+    thread_two.start()
+
+    # Wait for both attempts to finish.
+    thread_one.join()
+    thread_two.join()
+
+    # ------------------------------------------------------------------
+    # Assert
+    # ------------------------------------------------------------------
+
+    # Both spool creation attempts should succeed.
+    assert failures == []
+
+    # The allocated IDs should be unique.
+    assert sorted(allocated_ids) == [1, 2]
+
+    # Clean up the test database.
+    Base.metadata.drop_all(engine)
+    engine.dispose()

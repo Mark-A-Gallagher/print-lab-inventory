@@ -1,6 +1,6 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { PrintRequest, Spool } from "../types";
+import type { PrintRequest } from "../types";
 import "./PrintRequestForm.css";
 
 const FILAMENT_TYPES = [
@@ -17,18 +17,13 @@ interface PrintRequestFormProps {
     onSuccess: (updatedTicket?: PrintRequest, reservationReset?: boolean) => void;
     onCancel: () => void;
     initialTicket?: PrintRequest | null;
-    spools?: Spool[];
 }
 
 export default function PrintRequestForm({
     onSuccess,
     onCancel,
     initialTicket = null,
-    spools = [],
 }: PrintRequestFormProps) {
-    const initialSpool = initialTicket
-        ? spools.find((spool) => spool.material_id === initialTicket.material_id)
-        : undefined;
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [formData, setFormData] = useState({
@@ -37,8 +32,29 @@ export default function PrintRequestForm({
         project_name: initialTicket?.project_name || "",
         amount_grams: initialTicket?.amount_grams || 100,
         color_count: initialTicket?.color_count || 1,
-        material_type: initialTicket?.material_type || initialSpool?.material_type || "PLA",
+        material_type: initialTicket?.material_type ?? "PLA",
     });
+
+    useEffect(() => {
+        if (!initialTicket) {
+            api.getNextTicketId()
+                .then(({ id }) => setFormData((current) => ({ ...current, id })))
+                .catch(() => undefined);
+        }
+    }, [initialTicket]);
+
+    useEffect(() => {
+        if (!initialTicket) return;
+
+        setFormData({
+            id: initialTicket.id,
+            requested_by: initialTicket.requested_by,
+            project_name: initialTicket.project_name,
+            material_type: initialTicket.material_type ?? "PLA",
+            amount_grams: initialTicket.amount_grams,
+            color_count: initialTicket.color_count,
+        });
+    }, [initialTicket]);
 
     const handleChange = (
         e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
@@ -76,7 +92,6 @@ export default function PrintRequestForm({
                 onSuccess(updated, reservationReset);
             } else {
                 const created = await api.createPrintRequest({
-                    id: formData.id,
                     requested_by: formData.requested_by,
                     project_name: formData.project_name,
                     material_type: formData.material_type,

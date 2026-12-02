@@ -42,6 +42,7 @@ from app.services.reservations import (
     revalidate_and_replace_reservations,
 )
 from app.services.inventory import get_current_machine
+from app.services.id_allocation import lowest_available_ticket_id
 
 router = APIRouter()
 
@@ -72,12 +73,17 @@ def create_request(
     """
     from app.models import Material
 
-    if request_data.id is not None:
-        existing = db.get(PrintRequest, request_data.id)
+    if request_data.id is None:
+        requested_id = lowest_available_ticket_id(db)
+    else:
+        requested_id = request_data.id
+
+    if requested_id is not None:
+        existing = db.get(PrintRequest, requested_id)
         if existing is not None and not getattr(existing, "is_deleted", False):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Ticket number {request_data.id} is already in use.",
+                detail=f"Ticket number {requested_id} is already in use.",
             )
     else:
         existing = None
@@ -101,7 +107,7 @@ def create_request(
         print_request.is_deleted = False
     else:
         print_request = PrintRequest(
-            id=request_data.id,
+            id=requested_id,
             requested_by=request_data.requested_by,
             project_name=request_data.project_name,
             material_id=material.id,
@@ -632,6 +638,13 @@ def update_request(
         waiting_reason=None,
         material_type=_ticket_material_type(db, print_request),
     )
+
+
+@router.get("/next-id")
+def get_next_ticket_id(db: Session = Depends(get_db)) -> dict:
+    from app.services.id_allocation import lowest_available_ticket_id
+
+    return {"id": lowest_available_ticket_id(db)}
 
 
 def _resolve_ticket_material(

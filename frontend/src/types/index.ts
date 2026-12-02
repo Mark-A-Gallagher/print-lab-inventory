@@ -47,7 +47,7 @@ export type PrintRequest = {
 };
 
 export type SpoolCreate = {
-    id: number;
+    id?: number;
     material_id?: number;
     material_type?: string | null;
     color?: string | null;
@@ -63,7 +63,7 @@ export type MachineCreate = {
 };
 
 export type PrintRequestCreate = {
-    id: number;
+    id?: number;
     requested_by: string;
     project_name: string;
     material_id?: number;

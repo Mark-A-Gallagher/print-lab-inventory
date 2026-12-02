@@ -393,7 +393,6 @@ export default function PrintRequests() {
                         <PrintRequestForm
                             key={editingTicket.id}
                             initialTicket={editingTicket}
-                            spools={spools}
                             onSuccess={async (updatedTicket, reservationReset) => {
                                 setEditingTicket(null);
                                 setNotice(`Ticket #${(updatedTicket ?? editingTicket).id} was updated.`);

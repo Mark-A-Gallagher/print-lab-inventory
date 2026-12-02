@@ -43,6 +43,7 @@ export const api = {
     // Spools
     getSpools: () => request<Spool[]>("/spools"),
     getSpool: (id: number) => request<Spool>(`/spools/${id}`),
+    getNextSpoolId: () => request<{ id: number }>("/spools/next-id"),
     createSpool: (payload: SpoolCreate) =>
         request<Spool>("/spools", {
             method: "POST",
@@ -97,6 +98,7 @@ export const api = {
             body: JSON.stringify(payload),
         }),
     getPrintRequests: () => request<PrintRequest[]>("/requests"),
+    getNextTicketId: () => request<{ id: number }>("/requests/next-id"),
     reserveForRequest: (requestId: number, payload: ReservationCreate) =>
         request(`/requests/${requestId}/reserve`, {
             method: "POST",
