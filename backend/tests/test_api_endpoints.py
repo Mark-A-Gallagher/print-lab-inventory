@@ -660,10 +660,36 @@ def test_deleted_spool_id_is_reused_for_lowest_gap(client):
 
 def test_ticket_ids_use_lowest_available_gap(client):
     material_id = _make_material(client)
-    first = client.post("/requests/", json={"id": 1, "requested_by": "a", "project_name": "A", "material_id": material_id, "amount_grams": 10}).json()
-    third = client.post("/requests/", json={"id": 3, "requested_by": "c", "project_name": "C", "material_id": material_id, "amount_grams": 10}).json()
+    first = client.post(
+        "/requests/",
+        json={
+            "id": 1,
+            "requested_by": "a",
+            "project_name": "A",
+            "material_id": material_id,
+            "amount_grams": 10,
+        },
+    ).json()
+    third = client.post(
+        "/requests/",
+        json={
+            "id": 3,
+            "requested_by": "c",
+            "project_name": "C",
+            "material_id": material_id,
+            "amount_grams": 10,
+        },
+    ).json()
 
-    second = client.post("/requests/", json={"requested_by": "b", "project_name": "B", "material_id": material_id, "amount_grams": 10})
+    second = client.post(
+        "/requests/",
+        json={
+            "requested_by": "b",
+            "project_name": "B",
+            "material_id": material_id,
+            "amount_grams": 10,
+        },
+    )
     assert second.status_code == 201, second.text
     assert second.json()["id"] == 2
 
@@ -680,6 +706,14 @@ def test_empty_and_consecutive_id_allocation(client):
     fourth_spool = _make_spool(client, material_id)
     assert fourth_spool["id"] == 4
 
-    first_ticket = client.post("/requests/", json={"requested_by": "a", "project_name": "A", "material_id": material_id, "amount_grams": 10})
+    first_ticket = client.post(
+        "/requests/",
+        json={
+            "requested_by": "a",
+            "project_name": "A",
+            "material_id": material_id,
+            "amount_grams": 10,
+        },
+    )
     assert first_ticket.status_code == 201
     assert first_ticket.json()["id"] == 1
