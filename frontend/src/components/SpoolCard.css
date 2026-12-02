@@ -70,3 +70,9 @@
     border-radius: 50%;
     border: 1px solid #bdc3c7;
 }
+
+.date-opened {
+    margin: 0.75rem 0;
+    color: #64748b;
+    font-size: 0.9rem;
+}

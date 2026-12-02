@@ -40,6 +40,14 @@ with engine.begin() as connection:
                     "ADD COLUMN spool_capacity INTEGER NOT NULL DEFAULT 1"
                 )
             )
+    if "spools" in table_names:
+        columns = {
+            column["name"] for column in inspect(connection).get_columns("spools")
+        }
+        if "date_opened" not in columns:
+            connection.execute(
+                text("ALTER TABLE spools ADD COLUMN date_opened DATE")
+            )
     if "print_requests" in table_names:
         columns = {
             column["name"]

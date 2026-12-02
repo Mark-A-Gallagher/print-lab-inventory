@@ -38,6 +38,12 @@ export default function SpoolCard({
                 />
             </div>
 
+            <div className="date-opened">
+                Date opened: {spool.date_opened
+                    ? new Date(`${spool.date_opened}T00:00:00`).toLocaleDateString()
+                    : "Unknown"}
+            </div>
+
             <div className="spool-stats">
                 <div className="stat">
                     <span className="label">Current Weight</span>

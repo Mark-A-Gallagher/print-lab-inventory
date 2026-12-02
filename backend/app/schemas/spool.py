@@ -2,6 +2,8 @@
 #
 # DESIGN.md ref: Section 3, Section 9 (spool endpoints)
 #
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 
@@ -13,6 +15,7 @@ class SpoolCreate(BaseModel):
     original_weight: int = Field(gt=0)
     empty_spool_weight: int = Field(ge=0)
     low_stock_threshold: float = Field(ge=0)
+    date_opened: date | None = None
 
 
 class SpoolOut(BaseModel):
@@ -20,6 +23,7 @@ class SpoolOut(BaseModel):
     material_id: int
     original_weight: float
     low_stock_threshold: float
+    date_opened: date | None = None
 
     # From the spool's material, so cards can show what is on the spool.
     material_type: str | None = None

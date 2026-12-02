@@ -717,3 +717,23 @@ def test_empty_and_consecutive_id_allocation(client):
     )
     assert first_ticket.status_code == 201
     assert first_ticket.json()["id"] == 1
+
+
+def test_spool_date_opened_can_be_populated(client):
+    material_id = _make_material(client)
+    spool = _make_spool(client, material_id, date_opened="2026-12-02")
+
+    assert spool["date_opened"] == "2026-12-02"
+    fetched = client.get(f"/spools/{spool['id']}")
+    assert fetched.status_code == 200
+    assert fetched.json()["date_opened"] == "2026-12-02"
+
+
+def test_spool_date_opened_can_remain_empty(client):
+    material_id = _make_material(client)
+    spool = _make_spool(client, material_id)
+
+    assert spool["date_opened"] is None
+    fetched = client.get(f"/spools/{spool['id']}")
+    assert fetched.status_code == 200
+    assert fetched.json()["date_opened"] is None

@@ -3,7 +3,8 @@
 # DESIGN.md ref: Section 3 (Domain Model), Section 8 (Database Schema)
 #
 
-from sqlalchemy import ForeignKey, Integer
+from datetime import date
+from sqlalchemy import Date, ForeignKey, Integer
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -43,3 +44,6 @@ class Spool(Base):
     # Amount of remaining filament at which the spool should be
     # considered low stock, in grams.
     low_stock_threshold: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    # The date the spool was opened, if applicable.
+    date_opened: Mapped[date | None] = mapped_column(Date, nullable=True, default=None)

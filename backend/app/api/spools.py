@@ -49,6 +49,7 @@ def _to_spool_out(db: Session, spool: Spool) -> SpoolOut:
         current_machine_id=get_current_machine(db, spool.id),
         reserved_amount=get_reserved_amount(db, spool.id),
         available=get_available(db, spool.id),
+        date_opened=spool.date_opened,
     )
 
 
@@ -135,6 +136,7 @@ def create_spool(
         original_weight=spool_data.original_weight,
         empty_spool_weight=spool_data.empty_spool_weight,
         low_stock_threshold=spool_data.low_stock_threshold,
+        date_opened=spool_data.date_opened,
     )
     db.add(spool)
     db.flush()  # Flush to get the spool.id without committing yet

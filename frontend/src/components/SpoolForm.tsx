@@ -17,6 +17,7 @@ export default function SpoolForm({ onSuccess, onCancel }: SpoolFormProps) {
         original_weight: 1000,
         empty_spool_weight: 100,
         low_stock_threshold: 200,
+        date_opened: "",
     });
 
     useEffect(() => {
@@ -54,6 +55,7 @@ export default function SpoolForm({ onSuccess, onCancel }: SpoolFormProps) {
                 original_weight: formData.original_weight,
                 empty_spool_weight: formData.empty_spool_weight,
                 low_stock_threshold: formData.low_stock_threshold,
+                date_opened: formData.date_opened || null,
             });
             onSuccess();
         } catch (err) {
@@ -148,6 +150,17 @@ export default function SpoolForm({ onSuccess, onCancel }: SpoolFormProps) {
                     value={formData.low_stock_threshold}
                     onChange={handleChange}
                     required
+                />
+            </div>
+
+            <div className="form-group">
+                <label htmlFor="date_opened">Date Opened (optional)</label>
+                <input
+                    id="date_opened"
+                    name="date_opened"
+                    type="date"
+                    value={formData.date_opened}
+                    onChange={handleChange}
                 />
             </div>
 

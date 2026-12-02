@@ -29,6 +29,9 @@ export type Spool = {
     current_machine_id: number | null;
     reserved_amount: number;
     available: number;
+
+    // Date the spool was opened
+    date_opened?: string | null;
 };
 
 export type PrintRequest = {
@@ -54,6 +57,7 @@ export type SpoolCreate = {
     original_weight: number;
     empty_spool_weight: number;
     low_stock_threshold: number;
+    date_opened?: string | null;
 };
 
 export type MachineCreate = {
