@@ -32,9 +32,15 @@ export default function ReservationForm({
         0
     );
 
+    const compatibleSpools = availableSpools.filter((spool) =>
+        !request.material_type ||
+        (spool.material_type || "").trim().toLowerCase() ===
+            request.material_type.trim().toLowerCase()
+    );
+
     const validAllocations = allocations.every((allocation) => {
         if (!allocation.spoolId || allocation.amount <= 0) return false;
-        const spool = availableSpools.find((item) => item.id === allocation.spoolId);
+        const spool = compatibleSpools.find((item) => item.id === allocation.spoolId);
         return Boolean(spool && allocation.amount <= spool.available);
     });
 
@@ -90,7 +96,7 @@ export default function ReservationForm({
             </p>
 
             {allocations.map((allocation, index) => {
-                const selectedSpool = availableSpools.find(
+                const selectedSpool = compatibleSpools.find(
                     (spool) => spool.id === allocation.spoolId
                 );
 
@@ -108,7 +114,7 @@ export default function ReservationForm({
                                 disabled={loading}
                             >
                                 <option value="">-- Choose a spool --</option>
-                                {availableSpools.map((spool) => (
+                                {compatibleSpools.map((spool) => (
                                     <option key={spool.id} value={spool.id}>
                                         Spool #{spool.id}{spool.color ? ` · ${spool.color}` : ""}{" "}
                                         ({spool.available.toFixed(1)}g available)

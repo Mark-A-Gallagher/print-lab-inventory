@@ -36,6 +36,8 @@ export type PrintRequest = {
     requested_by: string;
     project_name: string;
     material_id: number;
+    material_type?: string | null;
+    material_color?: string | null;
     amount_grams: number;
     color_count: number;
     status: "Pending" | "Approved" | "Printing" | "Complete" | "Rejected";
@@ -64,8 +66,11 @@ export type PrintRequestCreate = {
     id: number;
     requested_by: string;
     project_name: string;
+    material_id?: number;
     amount_grams: number;
     color_count: number;
+    material_type?: string;
+    material_color?: string;
 };
 
 export type ReservationCreate = {

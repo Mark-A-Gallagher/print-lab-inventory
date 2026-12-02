@@ -253,6 +253,66 @@
     color: #117864;
 }
 
+.ticket-card-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+}
+
+.ticket-action-delete,
+.btn-delete-confirm {
+    background: #e74c3c;
+}
+
+.ticket-action-delete:hover:not(:disabled),
+.btn-delete-confirm:hover:not(:disabled) {
+    background: #c0392b;
+}
+
+.delete-ticket-confirmation {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.delete-ticket-confirmation strong {
+    padding: 0.65rem;
+    border-radius: 6px;
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.delete-ticket-confirmation input {
+    padding: 0.75rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+}
+
+.delete-ticket-confirmation .form-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+}
+
+.btn-delete-confirm,
+.delete-ticket-confirmation .btn-secondary {
+    padding: 0.75rem;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.delete-ticket-confirmation .btn-secondary {
+    background: #e5e7eb;
+    color: #1f2937;
+}
+
+.btn-delete-confirm:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
 @keyframes fadeIn {
     from {
         opacity: 0;

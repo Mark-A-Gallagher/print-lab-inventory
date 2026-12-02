@@ -137,4 +137,17 @@ export const api = {
         request<PrintRequest>(`/requests/${requestId}/complete`, {
             method: "POST",
         }),
+    updatePrintRequest: (
+        requestId: number,
+        payload: Omit<PrintRequestCreate, "id">
+    ) =>
+        request<PrintRequest>(`/requests/${requestId}`, {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+        }),
+    deletePrintRequest: (requestId: number, confirmation: string) =>
+        request<void>(`/requests/${requestId}`, {
+            method: "DELETE",
+            body: JSON.stringify({ confirmation }),
+        }),
 };

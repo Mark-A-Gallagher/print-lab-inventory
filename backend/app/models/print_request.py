@@ -5,7 +5,7 @@
 
 from enum import Enum
 
-from sqlalchemy import Enum as SQLEnum
+from sqlalchemy import Boolean, Enum as SQLEnum
 from sqlalchemy import ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -69,3 +69,9 @@ class PrintRequest(Base):
     machine_id: Mapped[int | None] = mapped_column(
         ForeignKey("machines.id"), nullable=True, default=None
     )
+
+    # Soft-delete flag to mark the print request as deleted without
+    # removing it from the database.
+    #
+    # Soft deletion keeps every ticket and its historical event references intact.
+    is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

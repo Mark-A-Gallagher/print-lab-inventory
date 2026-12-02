@@ -7,6 +7,7 @@ import Modal from "../components/Modal";
 import PrintRequestForm from "../components/PrintRequestForm";
 import type { Machine, PrintRequest, ReservationEvent, Spool } from "../types";
 import { formatReplacementNotice } from "../utils/reservationMessages";
+import { getTicketDeleteSentence, isExactTicketDeleteConfirmation } from "../utils/ticketConfirmation";
 import "./PrintRequests.css";
 
 export default function PrintRequests() {
@@ -23,6 +24,9 @@ export default function PrintRequests() {
     const [showRequestForm, setShowRequestForm] = useState(false);
     const [reservations, setReservations] = useState<Record<number, ReservationEvent[]>>({});
     const [selectedMachineIds, setSelectedMachineIds] = useState<Record<number, number>>({});
+    const [editingTicket, setEditingTicket] = useState<PrintRequest | null>(null);
+    const [deletingTicket, setDeletingTicket] = useState<PrintRequest | null>(null);
+    const [deleteConfirmation, setDeleteConfirmation] = useState("");
 
     useEffect(() => {
         loadData();
@@ -48,8 +52,10 @@ export default function PrintRequests() {
                 ] as const)
             );
             setReservations(Object.fromEntries(reservationEntries));
+            return requestsData;
         } catch (err) {
             setError(err instanceof Error ? err.message : "Failed to load data");
+            return [];
         } finally {
             setLoading(false);
         }
@@ -109,6 +115,27 @@ export default function PrintRequests() {
         }
     };
 
+    const handleDeleteTicket = async () => {
+        if (!deletingTicket) return;
+        if (!isExactTicketDeleteConfirmation(deletingTicket.id, deleteConfirmation)) {
+            setError(`Type exactly: ${getTicketDeleteSentence(deletingTicket.id)}`);
+            return;
+        }
+
+        try {
+            setReservationLoading(true);
+            await api.deletePrintRequest(deletingTicket.id, deleteConfirmation);
+            setDeletingTicket(null);
+            setDeleteConfirmation("");
+            setNotice(`Ticket #${deletingTicket.id} was deleted.`);
+            await loadData();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to delete ticket");
+        } finally {
+            setReservationLoading(false);
+        }
+    };
+
     if (loading) return <div className="loading">Loading requests...</div>;
     if (error) return <div className="error">Error: {error}</div>;
 
@@ -153,8 +180,8 @@ export default function PrintRequests() {
                                                 className={`request-card ${selectedRequest?.id === req.id ? "selected" : ""}`}
                                                 onClick={() => {
                                                     if (!isReserved) {
-                                                        setSelectedRequest(
-                                                            selectedRequest?.id === req.id ? null : req
+                                                        setSelectedRequest((current) =>
+                                                            current?.id === req.id ? null : req
                                                         );
                                                     }
                                                 }}
@@ -223,6 +250,14 @@ export default function PrintRequests() {
                                                 >
                                                     Move to Active
                                                 </button>
+                                                <div className="ticket-card-actions">
+                                                    <button type="button" className="ticket-action" onClick={(event) => { event.stopPropagation(); setEditingTicket(req); }}>
+                                                        Edit
+                                                    </button>
+                                                    <button type="button" className="ticket-action ticket-action-delete" onClick={(event) => { event.stopPropagation(); setDeletingTicket(req); setDeleteConfirmation(""); setError(null); }}>
+                                                        Delete
+                                                    </button>
+                                                </div>
                                             </div>
                                         );
                                     })}
@@ -269,6 +304,14 @@ export default function PrintRequests() {
                                                 >
                                                     Mark Complete
                                                 </button>
+                                                <div className="ticket-card-actions">
+                                                    <button type="button" className="ticket-action" disabled title="Active tickets cannot be edited">
+                                                        Edit
+                                                    </button>
+                                                    <button type="button" className="ticket-action ticket-action-delete" disabled title="Active tickets cannot be deleted">
+                                                        Delete
+                                                    </button>
+                                                </div>
                                             </div>
                                         );
                                     })}
@@ -289,6 +332,14 @@ export default function PrintRequests() {
                                             <p className={`status status-${req.status.toLowerCase()}`}>
                                                 {req.status}
                                             </p>
+                                            <div className="ticket-card-actions">
+                                                <button type="button" className="ticket-action" disabled title="Completed tickets cannot be edited">
+                                                    Edit
+                                                </button>
+                                                <button type="button" className="ticket-action ticket-action-delete" onClick={(event) => { event.stopPropagation(); setDeletingTicket(req); setDeleteConfirmation(""); setError(null); }}>
+                                                    Delete
+                                                </button>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
@@ -330,6 +381,68 @@ export default function PrintRequests() {
                     }}
                     onCancel={() => setShowRequestForm(false)}
                 />
+            </Modal>
+
+            {editingTicket && (
+                <Modal
+                    isOpen={editingTicket !== null}
+                    title={editingTicket ? `Edit Ticket #${editingTicket.id}` : "Edit Ticket"}
+                    onClose={() => setEditingTicket(null)}
+                >
+                    {editingTicket && (
+                        <PrintRequestForm
+                            key={editingTicket.id}
+                            initialTicket={editingTicket}
+                            spools={spools}
+                            onSuccess={async (updatedTicket, reservationReset) => {
+                                setEditingTicket(null);
+                                setNotice(`Ticket #${(updatedTicket ?? editingTicket).id} was updated.`);
+                                const refreshed = await loadData();
+                                if (reservationReset) {
+                                    const reselected = refreshed.find(
+                                        (ticket) => ticket.id === (updatedTicket ?? editingTicket).id
+                                    );
+                                    setSelectedRequest(reselected ?? updatedTicket ?? editingTicket);
+                                }
+                            }}
+                            onCancel={() => setEditingTicket(null)}
+                        />
+                    )}
+                </Modal>
+            )}
+
+            <Modal
+                isOpen={deletingTicket !== null}
+                title={deletingTicket ? `Delete Ticket #${deletingTicket.id}` : "Delete Ticket"}
+                onClose={() => { setDeletingTicket(null); setDeleteConfirmation(""); }}
+            >
+                {deletingTicket && (
+                    <div className="delete-ticket-confirmation">
+                        <p>This action removes the ticket from the active inventory workflow. Ticket and event history are preserved.</p>
+                        <p>Type this exact sentence:</p>
+                        <strong>{getTicketDeleteSentence(deletingTicket.id)}</strong>
+                        <input
+                            aria-label="Delete confirmation"
+                            value={deleteConfirmation}
+                            onChange={(event) => setDeleteConfirmation(event.target.value)}
+                            placeholder={getTicketDeleteSentence(deletingTicket.id)}
+                        />
+                        {error && <div className="error-message">{error}</div>}
+                        <div className="form-actions">
+                            <button
+                                type="button"
+                                className="btn-delete-confirm"
+                                disabled={reservationLoading || !isExactTicketDeleteConfirmation(deletingTicket.id, deleteConfirmation)}
+                                onClick={() => void handleDeleteTicket()}
+                            >
+                                {reservationLoading ? "Deleting..." : "Delete Ticket"}
+                            </button>
+                            <button type="button" className="btn-secondary" onClick={() => { setDeletingTicket(null); setDeleteConfirmation(""); }}>
+                                Cancel
+                            </button>
+                        </div>
+                    </div>
+                )}
             </Modal>
         </>
     );

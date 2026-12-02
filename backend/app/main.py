@@ -56,6 +56,13 @@ with engine.begin() as connection:
             connection.execute(
                 text("ALTER TABLE print_requests ADD COLUMN machine_id INTEGER")
             )
+        if "is_deleted" not in columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE print_requests "
+                    "ADD COLUMN is_deleted BOOLEAN NOT NULL DEFAULT 0"
+                )
+            )
 
 # Create the FastAPI app instance.
 app = FastAPI(

@@ -1,24 +1,43 @@
 import { type FormEvent, useState } from "react";
 import { api } from "../api/client";
+import type { PrintRequest, Spool } from "../types";
 import "./PrintRequestForm.css";
 
+const FILAMENT_TYPES = [
+    "PLA",
+    "PETG",
+    "ABS",
+    "ASA",
+    "TPU/TPE",
+    "Nylon (PA)",
+    "Polycarbonate (PC)",
+];
+
 interface PrintRequestFormProps {
-    onSuccess: () => void;
+    onSuccess: (updatedTicket?: PrintRequest, reservationReset?: boolean) => void;
     onCancel: () => void;
+    initialTicket?: PrintRequest | null;
+    spools?: Spool[];
 }
 
 export default function PrintRequestForm({
     onSuccess,
     onCancel,
+    initialTicket = null,
+    spools = [],
 }: PrintRequestFormProps) {
+    const initialSpool = initialTicket
+        ? spools.find((spool) => spool.material_id === initialTicket.material_id)
+        : undefined;
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [formData, setFormData] = useState({
-        id: 1,
-        requested_by: "",
-        project_name: "",
-        amount_grams: 100,
-        color_count: 1,
+        id: initialTicket?.id || 1,
+        requested_by: initialTicket?.requested_by || "",
+        project_name: initialTicket?.project_name || "",
+        amount_grams: initialTicket?.amount_grams || 100,
+        color_count: initialTicket?.color_count || 1,
+        material_type: initialTicket?.material_type || initialSpool?.material_type || "PLA",
     });
 
     const handleChange = (
@@ -43,17 +62,32 @@ export default function PrintRequestForm({
         setLoading(true);
 
         try {
-            await api.createPrintRequest({
-                id: formData.id,
-                requested_by: formData.requested_by,
-                project_name: formData.project_name,
-                amount_grams: formData.amount_grams,
-                color_count: formData.color_count,
-            });
-            onSuccess();
+            if (initialTicket) {
+                const reservationReset =
+                    initialTicket.amount_grams !== formData.amount_grams ||
+                    initialTicket.color_count !== formData.color_count;
+                const updated = await api.updatePrintRequest(initialTicket.id, {
+                    requested_by: formData.requested_by,
+                    project_name: formData.project_name,
+                    material_type: formData.material_type,
+                    amount_grams: formData.amount_grams,
+                    color_count: formData.color_count,
+                });
+                onSuccess(updated, reservationReset);
+            } else {
+                const created = await api.createPrintRequest({
+                    id: formData.id,
+                    requested_by: formData.requested_by,
+                    project_name: formData.project_name,
+                    material_type: formData.material_type,
+                    amount_grams: formData.amount_grams,
+                    color_count: formData.color_count,
+                });
+                onSuccess(created, false);
+            }
         } catch (err) {
             setError(
-                err instanceof Error ? err.message : "Failed to create print request"
+                err instanceof Error ? err.message : "Failed to save print request"
             );
         } finally {
             setLoading(false);
@@ -98,6 +132,7 @@ export default function PrintRequestForm({
                     value={formData.id}
                     onChange={handleChange}
                     required
+                    disabled={Boolean(initialTicket)}
                 />
             </div>
 
@@ -128,11 +163,27 @@ export default function PrintRequestForm({
                 />
             </div>
 
+            <div className="form-group">
+                <label htmlFor="material_type">Filament Material Type</label>
+                <select
+                    id="material_type"
+                    name="material_type"
+                    value={formData.material_type}
+                    onChange={handleChange}
+                >
+                    {FILAMENT_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                            {type}
+                        </option>
+                    ))}
+                </select>
+            </div>
+
             {error && <div className="error-message">{error}</div>}
 
             <div className="form-actions">
                 <button type="submit" className="btn-primary" disabled={loading}>
-                    {loading ? "Creating..." : "Create Request"}
+                    {loading ? "Saving..." : initialTicket ? "Update Request" : "Create Request"}
                 </button>
                 <button
                     type="button"

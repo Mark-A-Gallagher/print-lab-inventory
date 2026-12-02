@@ -369,3 +369,198 @@ def test_activation_keeps_ticket_pending_when_no_compatible_spool_exists(client)
     assert "remain Pending" in response.json()["detail"]
     assert client.get(f"/requests/{ticket['id']}").json()["status"] == "Pending"
     assert incompatible["id"] != original["id"]
+
+
+def test_edit_pending_ticket_validates_fields_and_reservations(client):
+    red_pla = _make_material(client, name="PLA", color="Red")
+    spool = _make_spool(client, red_pla)
+
+    ticket = client.post("/requests/", json={
+        "requested_by": "alice",
+        "project_name": "Original",
+        "material_id": red_pla,
+        "amount_grams": 100,
+    }).json()
+    assert client.post(
+        f"/requests/{ticket['id']}/reserve",
+        json={"spool_id": spool["id"], "amount": 60, "user_id": "system"},
+    ).status_code == 201
+
+    updated = client.patch(f"/requests/{ticket['id']}", json={
+        "requested_by": "bob",
+        "project_name": "Updated",
+        "material_id": red_pla,
+        "amount_grams": 120,
+        "color_count": 2,
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["project_name"] == "Updated"
+    assert updated.json()["amount_grams"] == 120
+
+    resized = client.patch(f"/requests/{ticket['id']}", json={
+        "requested_by": "alice",
+        "project_name": "Resized",
+        "material_id": red_pla,
+        "amount_grams": 50,
+        "color_count": 1,
+    })
+    assert resized.status_code == 200, resized.text
+    assert client.get(f"/requests/{ticket['id']}/reservations").json() == []
+    assert client.get(f"/spools/{spool['id']}").json()["reserved_amount"] == 0
+
+
+def test_delete_requires_exact_confirmation_and_preserves_history(client):
+    material_id = _make_material(client)
+    spool = _make_spool(client, material_id)
+    ticket = client.post("/requests/", json={
+        "requested_by": "alice",
+        "project_name": "Delete Me",
+        "material_id": material_id,
+        "amount_grams": 40,
+    }).json()
+
+    assert client.post(
+        f"/requests/{ticket['id']}/reserve",
+        json={"spool_id": spool["id"], "amount": 40, "user_id": "system"},
+    ).status_code == 201
+
+    wrong = client.request("DELETE", f"/requests/{ticket['id']}", json={
+        "confirmation": "delete ticket",
+    })
+    assert wrong.status_code == 422
+    assert client.get(f"/requests/{ticket['id']}").status_code == 200
+
+    deleted = client.request("DELETE", f"/requests/{ticket['id']}", json={
+        "confirmation": f"DELETE TICKET {ticket['id']}",
+    })
+    assert deleted.status_code == 204
+    assert client.get(f"/requests/{ticket['id']}").status_code == 404
+    assert client.get(f"/spools/{spool['id']}").json()["reserved_amount"] == 0
+
+
+def test_active_and_completed_tickets_cannot_be_deleted(client):
+    material_id = _make_material(client)
+    spool = _make_spool(client, material_id)
+    machine = _make_machine(client)
+    ticket = client.post("/requests/", json={
+        "requested_by": "alice",
+        "project_name": "Protected",
+        "material_id": material_id,
+        "amount_grams": 20,
+    }).json()
+
+    client.post(
+        f"/requests/{ticket['id']}/reserve",
+        json={"spool_id": spool["id"], "amount": 20, "user_id": "system"},
+    )
+    assert client.patch(
+        f"/requests/{ticket['id']}/status",
+        json={"status": "Printing", "machine_id": machine["id"]},
+    ).status_code == 200
+
+    response = client.request("DELETE", f"/requests/{ticket['id']}", json={
+        "confirmation": f"DELETE TICKET {ticket['id']}",
+    })
+    assert response.status_code == 422
+    assert "cannot be deleted" in response.json()["detail"]
+
+
+def test_ticket_type_and_color_create_and_replacement_match(client):
+    ticket = client.post("/requests/", json={
+        "requested_by": "alice",
+        "project_name": "PLA Red Print",
+        "material_type": "PLA",
+        "material_color": "Red",
+        "amount_grams": 100,
+    })
+    assert ticket.status_code == 201, ticket.text
+
+    ticket_id = ticket.json()["id"]
+    detail = client.get(f"/requests/{ticket_id}").json()
+    assert detail["material_id"] > 0
+
+
+def test_completed_ticket_can_be_deleted_with_exact_confirmation(client):
+    material_id = _make_material(client)
+    spool = _make_spool(client, material_id)
+    machine = _make_machine(client)
+    ticket = client.post("/requests/", json={
+        "requested_by": "alice",
+        "project_name": "Completed Protected Ticket",
+        "material_id": material_id,
+        "amount_grams": 20,
+    }).json()
+
+    client.post(
+        f"/requests/{ticket['id']}/reserve",
+        json={"spool_id": spool["id"], "amount": 20, "user_id": "system"},
+    )
+    assert client.patch(
+        f"/requests/{ticket['id']}/status",
+        json={"status": "Printing", "machine_id": machine["id"]},
+    ).status_code == 200
+    assert client.post(f"/requests/{ticket['id']}/complete").status_code == 200
+
+    wrong = client.request("DELETE", f"/requests/{ticket['id']}", json={"confirmation": "wrong"})
+    assert wrong.status_code == 422
+    deleted = client.request("DELETE", f"/requests/{ticket['id']}", json={
+        "confirmation": f"DELETE TICKET {ticket['id']}",
+    })
+    assert deleted.status_code == 204
+    assert client.get(f"/requests/{ticket['id']}").status_code == 404
+
+
+def test_reservation_requires_ticket_filament_type(client):
+    pla = _make_material(client, name="PLA", color="Red")
+    petg = _make_material(client, name="PETG", color="Blue")
+    pla_spool = _make_spool(client, pla)
+    petg_spool = _make_spool(client, petg)
+
+    ticket = client.post("/requests/", json={
+        "requested_by": "alice",
+        "project_name": "Type Filter",
+        "material_type": "PLA",
+        "amount_grams": 100,
+    }).json()
+
+    wrong = client.post(
+        f"/requests/{ticket['id']}/reserve",
+        json={"spool_id": petg_spool["id"], "amount": 50, "user_id": "system"},
+    )
+    assert wrong.status_code == 422
+    assert "requires PLA" in wrong.json()["detail"]
+
+    right = client.post(
+        f"/requests/{ticket['id']}/reserve",
+        json={"spool_id": pla_spool["id"], "amount": 50, "user_id": "system"},
+    )
+    assert right.status_code == 201, right.text
+
+
+def test_deleted_ticket_id_can_be_reused(client):
+    material_id = _make_material(client)
+    ticket = client.post("/requests/", json={
+        "id": 77,
+        "requested_by": "alice",
+        "project_name": "First Ticket",
+        "material_id": material_id,
+        "amount_grams": 50,
+    })
+    assert ticket.status_code == 201, ticket.text
+
+    deleted = client.request("DELETE", "/requests/77", json={
+        "confirmation": "DELETE TICKET 77",
+    })
+    assert deleted.status_code == 204
+
+    recreated = client.post("/requests/", json={
+        "id": 77,
+        "requested_by": "bob",
+        "project_name": "Reused Ticket",
+        "material_id": material_id,
+        "amount_grams": 75,
+    })
+    assert recreated.status_code == 201, recreated.text
+    assert recreated.json()["id"] == 77
+    assert recreated.json()["requested_by"] == "bob"
+    assert recreated.json()["status"] == "Pending"

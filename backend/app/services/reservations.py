@@ -128,13 +128,21 @@ def create_reservation(
     if get_active_reservations_for_request(db, print_request_id):
         raise ValueError(f"Ticket {print_request_id} has already been reserved.")
 
-    already_reserved = get_reserved_for_request(db, print_request_id)
-    if already_reserved + amount > print_request.amount_grams:
-        remaining = max(0.0, print_request.amount_grams - already_reserved)
+    spool = db.get(Spool, spool_id)
+    spool_material = db.get(Material, spool.material_id) if spool else None
+    ticket_material = db.get(Material, print_request.material_id)
+    if (
+        ticket_material is not None
+        and ticket_material.name.strip().lower() not in ("unspecified", "unknown")
+        and (
+            spool_material is None
+            or spool_material.name.strip().lower() != ticket_material.name.strip().lower()
+        )
+    ):
+        spool_type = spool_material.name if spool_material else "Unknown"
         raise ValueError(
-            f"Reservation total for ticket {print_request_id} would exceed "
-            f"the total of {print_request.amount_grams}g. "
-            f"Only {remaining:g}g remains to reserve."
+            f"Spool {spool_id} is {spool_type}, but ticket {print_request_id} "
+            f"requires {ticket_material.name}."
         )
 
     new_reservation = ReservationEvent(
@@ -352,6 +360,11 @@ def create_reservation_batch(
             f"of {print_request.amount_grams}g."
         )
 
+    ticket_material = (
+        db.get(Material, print_request.material_id) if print_request else None
+    )
+    ticket_type = ticket_material.name if ticket_material else None
+
     totals_by_spool: dict[int, float] = {}
     for spool_id, amount in allocations:
         if amount <= 0:
@@ -359,6 +372,23 @@ def create_reservation_batch(
         totals_by_spool[spool_id] = totals_by_spool.get(spool_id, 0.0) + amount
 
     for spool_id, amount in totals_by_spool.items():
+        spool = db.get(Spool, spool_id)
+        if spool is None:
+            raise ValueError(f"Spool {spool_id} does not exist.")
+        spool_material = db.get(Material, spool.material_id)
+        if (
+            ticket_material is not None
+            and ticket_material.name.strip().lower() not in ("unspecified", "unknown")
+            and (
+                spool_material is None
+                or spool_material.name.strip().lower() != ticket_material.name.strip().lower()
+            )
+        ):
+            spool_type = spool_material.name if spool_material else "Unknown"
+            raise ValueError(
+                f"Spool {spool_id} is {spool_type}, but ticket {print_request_id} "
+                f"requires {ticket_material.name}."
+            )
         available = get_available(db, spool_id)
         if amount > available:
             raise ValueError(
@@ -488,6 +518,12 @@ def revalidate_and_replace_reservations(
     followed by a CREATED event for the same amount on a compatible spool.
     """
     active = get_active_reservations_for_request(db, print_request_id)
+    print_request = db.get(PrintRequest, print_request_id)
+    ticket_material = (
+        db.get(Material, print_request.material_id) if print_request else None
+    )
+    ticket_type = ticket_material.name if ticket_material else None
+
     replacements: list[dict] = []
     planned: list[tuple[ReservationEvent, int]] = []
 
@@ -507,10 +543,15 @@ def revalidate_and_replace_reservations(
         current_machine_id = get_current_machine(db, original.id)
         usable = (
             get_available(db, original.id) >= reservation.amount
-            and current_machine_id in (None, target_machine_id)
+            and (
+                ticket_type is None
+                or ticket_type.strip().lower() in ("unspecified", "unknown")
+                or original_material.name.strip().lower() == ticket_type.strip().lower()
+            )
             and not _spool_has_active_reservation_for_other_ticket(
                 db, original.id, print_request_id
             )
+            and current_machine_id in (None, target_machine_id)
         )
 
         if usable:
@@ -532,12 +573,10 @@ def revalidate_and_replace_reservations(
             if material is None:
                 continue
             same_type = (
-                material.name.strip().lower() == original_material.name.strip().lower()
+                material.name.strip().lower()
+                == (ticket_type or original_material.name).strip().lower()
             )
-            same_color = (material.color or "").strip().lower() == (
-                original_material.color or ""
-            ).strip().lower()
-            if not (same_type and same_color):
+            if not same_type:
                 continue
 
             candidate_machine_id = get_current_machine(db, spool.id)
@@ -592,3 +631,170 @@ def revalidate_and_replace_reservations(
 
     db.flush()
     return replacements
+
+
+def edit_print_request(
+    db: Session,
+    print_request_id: int,
+    requested_by: str,
+    project_name: str,
+    material_id: int,
+    amount_grams: int,
+    color_count: int,
+) -> list[dict]:
+    """Edit an unfinished ticket and keep active reservations compatible."""
+    print_request = db.get(PrintRequest, print_request_id)
+    if print_request is None:
+        raise ValueError(f"Print request {print_request_id} not found")
+    if getattr(print_request, "is_deleted", False):
+        raise ValueError(f"Print request {print_request_id} has been deleted")
+    if print_request.status not in (
+        PrintRequestStatus.PENDING,
+        PrintRequestStatus.REJECTED,
+    ):
+        raise ValueError("Only Pending or Rejected tickets can be edited")
+
+    material = db.get(Material, material_id)
+    if material is None:
+        raise ValueError(f"Material {material_id} does not exist")
+
+    reservation_reset = (
+        print_request.amount_grams != amount_grams
+        or print_request.color_count != color_count
+    )
+
+    active = get_active_reservations_for_request(db, print_request_id)
+
+    replacements: list[dict] = []
+    planned: list[tuple[ReservationEvent, int]] = []
+
+    if reservation_reset:
+        for reservation in active:
+            db.add(
+                ReservationEvent(
+                    spool_id=reservation.spool_id,
+                    print_request_id=print_request_id,
+                    event_type=ReservationEventType.RESERVATION_RELEASED,
+                    amount=reservation.amount,
+                    user_id="system",
+                    related_event_id=reservation.id,
+                )
+            )
+        print_request.status = PrintRequestStatus.PENDING
+        active = []
+
+    for reservation in active:
+        spool = db.get(Spool, reservation.spool_id)
+        if spool is None:
+            raise ValueError(f"Reserved spool #{reservation.spool_id} no longer exists")
+        spool_material = db.get(Material, spool.material_id)
+        if spool_material is None:
+            raise ValueError(f"Spool #{spool.id} has no valid material")
+
+        if spool_material.name.strip().lower() == material.name.strip().lower():
+            continue
+
+        candidate = None
+        for candidate_spool in db.query(Spool).order_by(Spool.id).all():
+            candidate_material = db.get(Material, candidate_spool.material_id)
+            if candidate_material is None:
+                continue
+            if candidate_material.name.strip().lower() != material.name.strip().lower():
+                continue
+            if get_current_machine(db, candidate_spool.id) is not None:
+                continue
+            if get_available(db, candidate_spool.id) < reservation.amount:
+                continue
+            if _spool_has_active_reservation_for_other_ticket(
+                db, candidate_spool.id, print_request_id
+            ):
+                continue
+            candidate = candidate_spool
+            break
+
+        if candidate is None:
+            raise ValueError(
+                f"Cannot change ticket #{print_request_id} to {material.name} "
+                f"{material.color or ''}: no compatible available spool can replace "
+                f"spool #{spool.id}."
+            )
+
+        planned.append((reservation, candidate.id))
+        replacements.append(
+            {
+                "original_spool_id": spool.id,
+                "replacement_spool_id": candidate.id,
+                "amount": reservation.amount,
+            }
+        )
+
+    for reservation, replacement_spool_id in planned:
+        db.add(
+            ReservationEvent(
+                spool_id=reservation.spool_id,
+                print_request_id=print_request_id,
+                event_type=ReservationEventType.RESERVATION_RELEASED,
+                amount=reservation.amount,
+                user_id="system",
+                related_event_id=reservation.id,
+            )
+        )
+        db.add(
+            ReservationEvent(
+                spool_id=replacement_spool_id,
+                print_request_id=print_request_id,
+                event_type=ReservationEventType.RESERVATION_CREATED,
+                amount=reservation.amount,
+                user_id="system",
+            )
+        )
+
+    print_request.requested_by = requested_by
+    print_request.project_name = project_name
+    print_request.material_id = material_id
+    print_request.amount_grams = amount_grams
+    print_request.color_count = color_count
+    db.commit()
+    db.refresh(print_request)
+    return replacements
+
+
+def delete_print_request(db: Session, print_request_id: int, confirmation: str) -> None:
+    """Soft-delete a ticket, releasing pending reservations through event history."""
+    print_request = db.get(PrintRequest, print_request_id)
+    if print_request is None:
+        raise ValueError(f"Print request {print_request_id} not found")
+    if getattr(print_request, "is_deleted", False):
+        raise ValueError(f"Print request {print_request_id} has already been deleted")
+
+    expected = f"DELETE TICKET {print_request_id}"
+    if confirmation != expected:
+        raise ValueError(f'Type exactly "{expected}" to confirm deletion.')
+
+    if print_request.status in (
+        PrintRequestStatus.APPROVED,
+        PrintRequestStatus.PRINTING,
+    ):
+        raise ValueError(
+            "Approved and Printing tickets cannot be deleted because "
+            "their inventory and reservation history must be preserved."
+        )
+
+    try:
+        for reservation in get_active_reservations_for_request(db, print_request_id):
+            db.add(
+                ReservationEvent(
+                    spool_id=reservation.spool_id,
+                    print_request_id=print_request_id,
+                    event_type=ReservationEventType.RESERVATION_RELEASED,
+                    amount=reservation.amount,
+                    user_id="system",
+                    related_event_id=reservation.id,
+                )
+            )
+        print_request.status = PrintRequestStatus.REJECTED
+        print_request.is_deleted = True
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise

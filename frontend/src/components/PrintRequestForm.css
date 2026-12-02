@@ -23,6 +23,20 @@
     font-size: 1rem;
 }
 
+.print-request-form input:disabled {
+    background: #eef2f7;
+    color: #64748b;
+}
+
+.print-request-form select {
+    width: 100%;
+    padding: 0.7rem 0.8rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    font-size: 1rem;
+    background: white;
+}
+
 .print-request-form .form-actions {
     display: flex;
     gap: 0.75rem;

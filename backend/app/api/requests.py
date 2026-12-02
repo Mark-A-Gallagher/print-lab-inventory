@@ -26,11 +26,16 @@ from app.schemas.request import (
     PrintRequestStatusUpdate,
     ReservationBatchCreate,
     ReservationCreate,
+    PrintRequestDelete,
+    PrintRequestUpdate,
+    FILAMENT_TYPES,
 )
 from app.services.reservations import (
     complete_print_request,
     create_reservation,
     create_reservation_batch,
+    delete_print_request,
+    edit_print_request,
     fulfill_reservation,
     get_active_reservations_for_request,
     release_reservation,
@@ -69,40 +74,43 @@ def create_request(
 
     if request_data.id is not None:
         existing = db.get(PrintRequest, request_data.id)
-        if existing is not None:
+        if existing is not None and not getattr(existing, "is_deleted", False):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Ticket number {request_data.id} is already in use.",
             )
+    else:
+        existing = None
 
-    material = None
-    if request_data.material_id is not None:
-        material = db.get(Material, request_data.material_id)
-
-    if material is None:
-        material = (
-            db.query(Material)
-            .filter(
-                Material.name == "Unspecified",
-                Material.color.is_(None),
-            )
-            .first()
-        )
-        if material is None:
-            material = Material(name="Unspecified", color=None)
-            db.add(material)
-            db.flush()
-
-    print_request = PrintRequest(
-        id=request_data.id,
-        requested_by=request_data.requested_by,
-        project_name=request_data.project_name,
-        material_id=material.id,
-        amount_grams=request_data.amount_grams,
-        color_count=request_data.color_count,
-        status="Pending",
+    material = _resolve_ticket_material(
+        db,
+        request_data.material_id,
+        request_data.material_type,
+        request_data.material_color,
     )
-    db.add(print_request)
+
+    if existing is not None and getattr(existing, "is_deleted", False):
+        print_request = existing
+        print_request.requested_by = request_data.requested_by
+        print_request.project_name = request_data.project_name
+        print_request.material_id = material.id
+        print_request.amount_grams = request_data.amount_grams
+        print_request.color_count = request_data.color_count
+        print_request.status = PrintRequestStatus.PENDING
+        print_request.machine_id = None
+        print_request.is_deleted = False
+    else:
+        print_request = PrintRequest(
+            id=request_data.id,
+            requested_by=request_data.requested_by,
+            project_name=request_data.project_name,
+            material_id=material.id,
+            amount_grams=request_data.amount_grams,
+            color_count=request_data.color_count,
+            status=PrintRequestStatus.PENDING,
+        )
+        db.add(print_request)
+
     db.commit()
     db.refresh(print_request)
 
@@ -115,6 +123,7 @@ def create_request(
         color_count=print_request.color_count,
         status=print_request.status,
         machine_id=print_request.machine_id,
+        material_type=_ticket_material_type(db, print_request),
     )
 
 
@@ -126,7 +135,7 @@ def list_requests(db: Session = Depends(get_db)) -> list[PrintRequestOut]:  # no
     Returns:
         List of all print requests
     """
-    requests = db.query(PrintRequest).all()
+    requests = db.query(PrintRequest).filter(PrintRequest.is_deleted.is_(False)).all()
 
     return [
         PrintRequestOut(
@@ -138,6 +147,7 @@ def list_requests(db: Session = Depends(get_db)) -> list[PrintRequestOut]:  # no
             color_count=r.color_count,
             status=r.status,
             machine_id=r.machine_id,
+            material_type=_ticket_material_type(db, r),
         )
         for r in requests
     ]
@@ -161,7 +171,10 @@ def get_request(
     Raises:
         HTTPException 404: If the print request does not exist
     """
-    print_request = db.query(PrintRequest).filter(PrintRequest.id == request_id).first()
+    print_request = db.query(PrintRequest).filter(
+        PrintRequest.id == request_id,
+        PrintRequest.is_deleted.is_(False),
+    ).first()
     if not print_request:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -177,6 +190,7 @@ def get_request(
         color_count=print_request.color_count,
         status=print_request.status,
         machine_id=print_request.machine_id,
+        material_type=_ticket_material_type(db, print_request),
     )
 
 
@@ -487,6 +501,7 @@ def update_request_status(
         machine_id=print_request.machine_id,
         spool_replacements=replacements,
         waiting_reason=None,
+        material_type=_ticket_material_type(db, print_request),
     )
 
 
@@ -550,4 +565,100 @@ def complete_request(
         machine_id=print_request.machine_id,
         spool_replacements=replacements,
         waiting_reason=None,
+        material_type=_ticket_material_type(db, print_request),
     )
+
+
+@router.delete("/{request_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_request(
+    request_id: int,
+    delete_data: PrintRequestDelete,
+    db: Session = Depends(get_db),
+) -> None:
+    print_request = db.get(PrintRequest, request_id)
+    if not print_request or getattr(print_request, "is_deleted", False):
+        raise HTTPException(status_code=404, detail="Print request not found")
+
+    try:
+        delete_print_request(db, request_id, delete_data.confirmation)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.patch("/{request_id}", response_model=PrintRequestOut)
+def update_request(
+    request_id: int,
+    update_data: PrintRequestUpdate,
+    db: Session = Depends(get_db),
+) -> PrintRequestOut:
+    print_request = db.get(PrintRequest, request_id)
+    if not print_request or getattr(print_request, "is_deleted", False):
+        raise HTTPException(status_code=404, detail="Print request not found")
+
+    try:
+        material = _resolve_ticket_material(
+            db,
+            update_data.material_id,
+            update_data.material_type,
+            update_data.material_color,
+        )
+        replacements = edit_print_request(
+            db=db,
+            print_request_id=request_id,
+            requested_by=update_data.requested_by,
+            project_name=update_data.project_name,
+            material_id=material.id,
+            amount_grams=update_data.amount_grams,
+            color_count=update_data.color_count,
+        )
+        db.refresh(print_request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    return PrintRequestOut(
+        id=print_request.id,
+        requested_by=print_request.requested_by,
+        project_name=print_request.project_name,
+        material_id=print_request.material_id,
+        amount_grams=print_request.amount_grams,
+        color_count=print_request.color_count,
+        status=print_request.status,
+        machine_id=print_request.machine_id,
+        spool_replacements=replacements,
+        waiting_reason=None,
+        material_type=_ticket_material_type(db, print_request),
+    )
+
+
+def _resolve_ticket_material(db: Session, material_id: int | None, material_type: str | None, material_color: str | None):
+    from app.models import Material
+
+    if material_type is not None:
+        if material_type not in FILAMENT_TYPES:
+            raise HTTPException(status_code=422, detail=f"Unsupported filament type: {material_type}")
+        color = None
+        material = db.query(Material).filter(Material.name == material_type, Material.color == color).first()
+        if material is None:
+            material = Material(name=material_type, color=color)
+            db.add(material)
+            db.flush()
+        return material
+
+    if material_id is not None:
+        material = db.get(Material, material_id)
+        if material is not None:
+            return material
+
+    material = db.query(Material).filter(Material.name == "Unspecified", Material.color.is_(None)).first()
+    if material is None:
+        material = Material(name="Unspecified", color=None)
+        db.add(material)
+        db.flush()
+    return material
+
+
+def _ticket_material_type(db: Session, print_request: PrintRequest) -> str | None:
+    from app.models import Material
+
+    material = db.get(Material, print_request.material_id)
+    return material.name if material else None
