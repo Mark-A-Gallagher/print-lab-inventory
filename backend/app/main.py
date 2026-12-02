@@ -45,9 +45,7 @@ with engine.begin() as connection:
             column["name"] for column in inspect(connection).get_columns("spools")
         }
         if "date_opened" not in columns:
-            connection.execute(
-                text("ALTER TABLE spools ADD COLUMN date_opened DATE")
-            )
+            connection.execute(text("ALTER TABLE spools ADD COLUMN date_opened DATE"))
     if "print_requests" in table_names:
         columns = {
             column["name"]
