@@ -1,17 +1,25 @@
+
 # Raspberry Pi Deployment Guide
+## 3D Print Lab Inventory System
 
-This document describes how the 3D Print Lab Inventory System is installed and run on a Raspberry Pi 3 Model B. It records the deployment approach, the commands used during setup, the configuration involved, and troubleshooting encountered along the way.
+This document explains how the 3D Print Lab Inventory System is deployed, configured, operated, updated, and maintained on a Raspberry Pi 3 Model B.
 
-The guide is intended to help reproduce, maintain, and troubleshoot the deployment. Some values—such as the Linux username, home directory, IP address, and exact configuration-file paths—depend on the Raspberry Pi installation and must be checked on the device rather than copied blindly.
+It covers the production environment, backend installation, frontend deployment, Nginx configuration, systemd service management, Chromium kiosk mode, database persistence, backups, and troubleshooting.
 
-## 1. Deployment Overview
+The guide is intended to make it possible to reproduce and maintain the deployment without relying on undocumented setup steps.
 
-The Raspberry Pi is used as both:
+**Important:** Some values, including the Linux username, home directory, IP address, database path, and configuration-file locations, depend on the actual Raspberry Pi installation. Verify these values before copying commands that contain example paths.
 
-1. A local web host that runs the inventory application's backend and serves its frontend.
-2. A dedicated workstation that opens the inventory application in Chromium kiosk mode.
+---
 
-### Hardware and software
+# 1. Deployment Overview
+
+The Raspberry Pi serves two purposes:
+
+1. Hosts the 3D Print Lab Inventory System on the local network.
+2. Operates as a dedicated workstation that opens the application in Chromium kiosk mode.
+
+## 1.1 Hardware and Software
 
 | Component | Specification |
 |---|---|
@@ -19,232 +27,462 @@ The Raspberry Pi is used as both:
 | Processor | Quad-core ARM Cortex-A53 |
 | RAM | 1 GB |
 | Storage | 64 GB microSD card |
-| Operating system | Raspberry Pi OS 32-bit with Desktop |
-| Architecture reported by `uname -m` | `armv7l` |
-| Python reported during setup | 3.13.4 |
+| Operating System | Raspberry Pi OS 32-bit with Desktop |
+| Architecture | `armv7l` |
+| Python | 3.13.4 during initial setup |
 
-The 32-bit operating system was retained. Reinstalling the operating system or switching to 64-bit was not required for this deployment.
+The existing 32-bit operating system was retained. Reinstalling the operating system or switching to a 64-bit installation was not necessary for the deployment.
 
-### Services and responsibilities
+## 1.2 Deployment Components
 
-| Component | Purpose |
+| Component | Responsibility |
 |---|---|
-| Raspberry Pi OS | Hardware, operating system, networking, and desktop |
-| Git | Retrieves the project source from GitHub |
-| Python virtual environment | Isolates backend Python dependencies |
-| FastAPI | Implements the application's API and business logic |
-| Uvicorn | Runs FastAPI as an ASGI application |
-| SQLite | Stores the application's data in a local database file |
-| React / Vite | Builds the browser-based frontend |
-| Nginx | Serves the production frontend and can reverse-proxy API requests |
-| systemd | Runs the backend as a managed background service |
+| Raspberry Pi OS | Operating system, networking, and desktop |
+| Git | Retrieves project source code |
+| Python Virtual Environment | Isolates backend dependencies |
+| FastAPI | Backend API and business logic |
+| Uvicorn | Runs the FastAPI application |
+| SQLAlchemy | Database interaction |
+| SQLite | Persistent application data |
+| React | Frontend interface |
+| TypeScript | Frontend application logic |
+| Vite | Frontend development and production builds |
+| Nginx | Serves frontend and forwards API requests |
+| systemd | Manages backend service |
 | Chromium | Displays the application in kiosk mode |
 
-### Request flow
+## 1.3 Production Architecture
 
 ```text
-User's browser / Chromium
-          |
-          v
-       Nginx
-          |
-     +----+----------------+
-     |                     |
-     v                     v
-React production       API request
-frontend files             |
-                           v
-                        Uvicorn
-                           |
-                           v
-                        FastAPI
-                           |
-                           v
-                       SQLAlchemy
-                           |
-                           v
-                         SQLite
+                User's Browser
+                 / Chromium
+                      |
+                      v
+                    Nginx
+                   Port 80
+                      |
+             +--------+--------+
+             |                 |
+             v                 v
+       React Frontend       API Requests
+       Production Build          |
+                                 v
+                              Uvicorn
+                                 |
+                                 v
+                              FastAPI
+                                 |
+                                 v
+                             SQLAlchemy
+                                 |
+                                 v
+                               SQLite
 ```
 
-Nginx is the browser-facing web server. Uvicorn runs the backend locally. SQLite stores the data on the Raspberry Pi.
+Nginx is the browser-facing web server.
 
-## 2. Prepare Raspberry Pi OS
+It serves the compiled React frontend and forwards API requests to Uvicorn.
 
-Install Raspberry Pi OS with Desktop on the microSD card and complete the first-boot setup. Connect the Raspberry Pi to a monitor, keyboard, mouse, and network.
+Uvicorn runs FastAPI locally on:
 
-After opening a terminal, check the system architecture and Python version:
+```text
+127.0.0.1:8000
+```
+
+SQLite stores the application's persistent data locally on the Raspberry Pi.
+
+The backend runs as a systemd-managed service and starts automatically during system boot.
+
+---
+
+# 2. Raspberry Pi Operating System Setup
+
+## 2.1 Initial Setup
+
+Install Raspberry Pi OS with Desktop on the 64 GB microSD card.
+
+Complete the initial setup, including:
+
+- Creating the Linux user.
+- Connecting the Raspberry Pi to the network.
+- Configuring the desktop environment.
+- Installing available operating system updates.
+
+A monitor, keyboard, and mouse are useful during initial setup.
+
+## 2.2 Verify System Information
+
+Open a terminal and run:
 
 ```bash
 uname -m
 python3 --version
 ```
 
-During this setup, the reported values were:
+The initial deployment reported:
 
 ```text
 armv7l
 Python 3.13.4
 ```
 
-`armv7l` confirms that the system is running a 32-bit ARM userspace. The Pi remained on this 32-bit installation.
+The `armv7l` architecture indicates a 32-bit ARM userspace.
 
-Update the package lists and installed packages:
+## 2.3 Update the Operating System
+
+Update the package lists:
 
 ```bash
 sudo apt update
+```
+
+Install available system updates:
+
+```bash
 sudo apt full-upgrade -y
 ```
 
-Install the tools and services needed by the deployment:
+## 2.4 Install Required Packages
+
+Install the tools required for the deployment:
 
 ```bash
 sudo apt install -y git python3 python3-venv python3-pip python3-dev build-essential nginx sqlite3 curl
 ```
 
-Package names can vary across Raspberry Pi OS releases. If a package is unavailable, check the package name for the installed release rather than changing the operating system architecture.
+These packages provide:
 
-## 3. Retrieve the Project from GitHub
+- Git for repository management.
+- Python for the backend.
+- Virtual environment support.
+- Python package installation.
+- Build tools for dependencies.
+- Nginx for frontend hosting.
+- SQLite utilities for database maintenance.
+- Curl for API and network testing.
 
-Move to the home directory and clone the repository:
+Package availability can vary between Raspberry Pi OS releases.
+
+---
+
+# 3. Retrieve the Project from GitHub
+
+## 3.1 Clone the Repository
+
+Navigate to the home directory:
 
 ```bash
 cd ~
+```
+
+Clone the repository:
+
+```bash
 git clone https://github.com/Mark-A-Gallagher/print-lab-inventory.git
+```
+
+Enter the project directory:
+
+```bash
 cd ~/print-lab-inventory
 ```
 
-The repository is:
+Repository:
 
-`https://github.com/Mark-A-Gallagher/print-lab-inventory`
+https://github.com/Mark-A-Gallagher/print-lab-inventory
 
-### If Git cannot connect to GitHub
+## 3.2 Verify the Repository
 
-During the original setup, the clone attempt failed with a connection error involving GitHub on port 443. This can happen when a school or managed network restricts outbound HTTPS traffic, although the error alone does not prove that the network is the cause.
+Check the current directory:
 
-Useful checks include:
+```bash
+pwd
+```
+
+List the project files:
+
+```bash
+ls -la
+```
+
+The repository should contain directories similar to:
+
+```text
+print-lab-inventory/
+├── backend/
+├── frontend/
+├── README.md
+├── DESIGN.md
+└── DEPLOYMENT.md
+```
+
+The exact repository structure may change as the project develops.
+
+## 3.3 GitHub Connection Problems
+
+During the original setup, GitHub access failed with a connection error involving port 443.
+
+This can occur when a school or managed network restricts outbound HTTPS connections.
+
+Test connectivity:
 
 ```bash
 curl -I https://github.com
 ```
 
-and:
+Test Git access:
 
 ```bash
 git ls-remote https://github.com/Mark-A-Gallagher/print-lab-inventory.git
 ```
 
-If these fail on the school network but work on another permitted network, the issue is likely network filtering or a network policy. Do not repeatedly reinstall Git or Python to solve a network connection problem.
+If these commands fail, possible solutions include:
 
-Possible workarounds, subject to school policy, include:
-- Use another network that permits access to GitHub.
-- Download the repository as a ZIP file on a computer with access and transfer it to the Raspberry Pi using a USB drive.
-- Ask the school's IT administrator whether GitHub HTTPS access can be allowed for the project.
+- Using another network that permits GitHub access.
+- Downloading the repository as a ZIP file on another computer.
+- Transferring the ZIP file to the Raspberry Pi using USB.
+- Asking the school's IT administrator about GitHub access.
 
-Once the repository is on the Pi, enter its directory:
+Do not repeatedly reinstall Git or Python when the underlying problem is network connectivity.
+
+## 3.4 Updating an Existing Git Checkout
+
+If the repository is already installed, do not clone it again.
+
+Navigate to the existing project directory:
 
 ```bash
 cd ~/print-lab-inventory
 ```
 
-## 4. Set Up the Python Backend
+Check the current Git status:
 
-The backend is kept in its own Python virtual environment. A virtual environment isolates the project's installed Python packages from the operating system's Python packages.
+```bash
+git status
+```
 
-Navigate to the backend directory:
+If the working tree is clean, retrieve the latest changes:
+
+```bash
+git pull origin main
+```
+
+If local changes are present, review them before pulling. Do not overwrite configuration files, credentials, or other local changes blindly.
+
+---
+
+# 4. Python Backend Installation
+
+The backend uses a Python virtual environment to isolate its dependencies from the operating system.
+
+## 4.1 Navigate to the Backend
 
 ```bash
 cd ~/print-lab-inventory/backend
 ```
 
-Create the virtual environment:
+## 4.2 Create a Virtual Environment
 
 ```bash
 python3 -m venv .venv
 ```
 
-Activate it:
+## 4.3 Activate the Environment
 
 ```bash
 source .venv/bin/activate
 ```
 
-When it is active, the terminal prompt normally displays `(.venv)`.
+When activated, the terminal prompt should normally display:
 
-Install the backend requirements:
+```text
+(.venv)
+```
+
+## 4.4 Install Dependencies
+
+Upgrade pip:
 
 ```bash
 python -m pip install --upgrade pip
+```
+
+Install the project requirements:
+
+```bash
 python -m pip install -r requirements.txt
 ```
 
-### Reactivate the environment later
+## 4.5 Reactivate the Environment
 
-Whenever a new terminal is opened and backend commands need to be run, activate the environment again:
+Whenever a new terminal is opened and backend commands are needed:
 
 ```bash
 cd ~/print-lab-inventory/backend
 source .venv/bin/activate
 ```
 
-To leave the virtual environment:
+To exit:
 
 ```bash
 deactivate
 ```
 
-### Run the backend manually for a test
+## 4.6 Run the Backend Manually
 
-From the backend directory, with the virtual environment active:
+For development or troubleshooting, start Uvicorn manually:
 
 ```bash
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-The backend should listen locally on port 8000. While it is running, API documentation may be available at:
+The API documentation should be available at:
 
-`http://127.0.0.1:8000/docs`
+```text
+http://127.0.0.1:8000/docs
+```
 
-Stop the foreground test server with `Ctrl+C`.
+Stop the foreground server using:
 
-The production system later runs the backend through systemd rather than requiring a terminal to remain open.
+```text
+Ctrl + C
+```
 
-## 5. Frontend Build
+The production backend is managed through systemd instead of requiring a terminal to remain open.
 
-The frontend uses React, TypeScript, and Vite. The Raspberry Pi 3 Model B has only 1 GB of RAM, so the production frontend build is performed on a separate development computer rather than compiling it on the Pi.
+---
 
-On the development computer, open a terminal in the repository's `frontend` directory:
+# 5. Frontend Production Build
+
+## 5.1 Why the Frontend Is Built on Another Computer
+
+The Raspberry Pi 3 Model B has only 1 GB of RAM.
+
+Compiling the React application directly on the Pi creates unnecessary CPU and memory usage.
+
+For this reason, the production frontend is built on a separate development computer and transferred to the Raspberry Pi.
+
+## 5.2 Build the Frontend
+
+On the development computer, navigate to the frontend directory:
 
 ```bash
 cd frontend
+```
+
+Install dependencies:
+
+```bash
 npm install
+```
+
+Build the production application:
+
+```bash
 npm run build
 ```
 
-Vite creates the production output in the frontend build directory, normally:
+Vite generates the production files in:
 
 ```text
 frontend/dist/
 ```
 
-Transfer the contents of `frontend/dist` to the Raspberry Pi. A USB drive is one option. Secure copy (`scp`) can also be used when the development computer can reach the Pi over the network.
+## 5.3 Verify the Build
 
-Before deploying, make sure the frontend's production API requests use the intended API address and paths for the deployment. If the frontend calls the backend directly on a different port, the browser treats that as a different origin and CORS rules apply.
+Confirm that the production directory exists:
 
-## 6. CORS and the `http://localhost` Origin
+```bash
+ls dist
+```
 
-One of the problems encountered during setup was that the frontend loaded, but its API requests failed in the browser with a CORS error. The browser reported that the preflight request did not receive an `Access-Control-Allow-Origin` header.
+It should contain files similar to:
 
-The important detail is that a browser origin includes the scheme, host, and port. For example:
+```text
+index.html
+assets/
+```
 
-- `http://localhost`
-- `http://localhost:5173`
-- `http://localhost:8000`
+## 5.4 Frontend API Configuration
 
-These are different origins.
+Before building, verify that the frontend uses the correct API paths for the production environment.
 
-When the application was opened at `http://localhost`, the browser sent that origin with its API request. FastAPI's CORS configuration did not initially include it. The working correction was to add **`http://localhost`** to the allowed origins in the existing FastAPI CORS middleware configuration.
+When Nginx serves both the frontend and backend through the same origin, relative API paths are generally preferable.
 
-A typical FastAPI configuration looks like this:
+For example, a request to:
+
+```text
+/spools
+```
+
+can be handled by Nginx and forwarded to FastAPI.
+
+If the frontend instead sends requests directly to a different hostname or port, browser CORS rules apply.
+
+Do not change the API base URL without checking the current frontend configuration and Nginx routes.
+
+## 5.5 Transfer the Production Build
+
+The production build can be transferred using USB or SCP.
+
+Example using SCP:
+
+```bash
+scp -r dist/. <username>@<raspberry-pi-ip>:~/frontend-dist/
+```
+
+Replace:
+
+- `<username>` with the Raspberry Pi Linux username.
+- `<raspberry-pi-ip>` with the current Raspberry Pi IP address.
+
+The development computer must be able to reach the Raspberry Pi over SSH for SCP to work.
+
+---
+
+# 6. CORS Configuration
+
+## 6.1 The `http://localhost` Problem
+
+During the original deployment, the frontend loaded successfully, but API requests failed with a browser CORS error.
+
+The browser reported that the preflight request did not receive an `Access-Control-Allow-Origin` header.
+
+The important detail is that browser origins include:
+
+- Scheme.
+- Host.
+- Port.
+
+These are different origins:
+
+```text
+http://localhost
+http://localhost:5173
+http://localhost:8000
+```
+
+When the application was opened at:
+
+```text
+http://localhost
+```
+
+the browser sent that exact origin with its API request.
+
+FastAPI initially did not include that origin in its CORS configuration.
+
+## 6.2 The Working Correction
+
+The correction was to add:
+
+```python
+"http://localhost"
+```
+
+to the existing FastAPI CORS middleware configuration.
+
+A typical configuration looks like:
 
 ```python
 from fastapi.middleware.cors import CORSMiddleware
@@ -254,7 +492,7 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://localhost:3000",
-        "http://localhost",  # Added for the Raspberry Pi localhost frontend
+        "http://localhost",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -262,57 +500,88 @@ app.add_middleware(
 )
 ```
 
-Use the existing middleware and preserve any origins already needed by development. The important deployment addition was the exact origin `http://localhost`.
+Preserve the origins already required by the application.
 
-**Do not add a trailing slash** to the origin. `http://localhost` is not the same string as `http://localhost/` for an origin allow-list.
+The important addition for the Raspberry Pi deployment was:
 
-After changing the backend file, save it and restart the FastAPI process so the new CORS configuration is loaded.
-
-### Restart FastAPI during manual development
-
-If FastAPI is running in the terminal, stop it with `Ctrl+C`, then start it again:
-
-```bash
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+```python
+"http://localhost"
 ```
 
-If the backend is running as a systemd service, restart that service instead. See Section 9.
+Do not add a trailing slash.
 
-### Important distinction
+## 6.3 Restart FastAPI
 
-CORS is a browser security mechanism; it is not a firewall rule and it does not make the backend reachable if the server is stopped or the network is unavailable.
+After modifying the CORS configuration, restart the backend.
 
-If the frontend and API are both served through Nginx under the same origin and the frontend uses relative API paths, CORS may not be needed for those requests. The `http://localhost` allow-list entry documents the fix used for the browser origin encountered during this deployment.
+For a manually running server, stop it using `Ctrl + C` and start it again.
 
-## 7. Install and Configure Nginx
+For the production systemd service:
 
-Nginx serves the production frontend and provides the browser-facing entry point.
+```bash
+sudo systemctl restart printlab
+```
 
-Create the directory for the built frontend:
+## 6.4 Important CORS Distinction
+
+CORS is a browser security mechanism.
+
+It does not:
+
+- Start a stopped backend.
+- Fix an incorrect API address.
+- Fix a missing Nginx proxy route.
+- Resolve network connectivity problems.
+
+If the frontend and API are served under the same origin through Nginx, CORS may not be necessary for those requests.
+
+The `http://localhost` entry documents the correction used during the original deployment.
+
+---
+
+# 7. Nginx Configuration
+
+Nginx serves the production frontend and forwards API requests to FastAPI.
+
+## 7.1 Create the Frontend Directory
 
 ```bash
 sudo mkdir -p /var/www/printlab
 ```
 
-Copy the production build files from the Pi's repository checkout:
+## 7.2 Copy the Production Build
+
+If the build is already present in the Raspberry Pi repository:
 
 ```bash
 sudo cp -r ~/print-lab-inventory/frontend/dist/. /var/www/printlab/
 ```
 
-Set ownership so the web server can read the files:
+If the build was transferred to `~/frontend-dist/`:
+
+```bash
+sudo cp -r ~/frontend-dist/. /var/www/printlab/
+```
+
+## 7.3 Set Permissions
 
 ```bash
 sudo chown -R www-data:www-data /var/www/printlab
 ```
 
-Create an Nginx site configuration:
+Nginx must be able to read the production frontend files.
+
+## 7.4 Create the Nginx Configuration
+
+Open the configuration file:
 
 ```bash
 sudo nano /etc/nginx/sites-available/printlab
 ```
 
-A basic single-page React application configuration with API proxy locations can look like this:
+The production configuration should serve the React frontend and forward the API routes to Uvicorn.
+
+An example configuration is:
 
 ```nginx
 server {
@@ -330,43 +599,59 @@ server {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     location /machines {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     location /requests {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     location /health {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
 
-This is a configuration example based on the application's API route groups. Confirm the actual routes in the backend's OpenAPI page at `/docs` and include any additional route prefixes used by the current frontend. Do not remove or rename working API routes just to match this example.
+**Important:** This is an example based on the route groups documented for the application. Verify every actual API route against the backend's OpenAPI documentation and the current frontend API calls.
 
-Enable the site:
+If the application uses additional route prefixes, add them before deploying.
+
+Do not remove working routes or replace a working production configuration without checking it first.
+
+## 7.5 Enable the Site
 
 ```bash
 sudo ln -s /etc/nginx/sites-available/printlab /etc/nginx/sites-enabled/printlab
 ```
 
-If the default Nginx site is still enabled and conflicts with this configuration, remove its enabled-site symlink:
+If the default Nginx site is enabled and conflicts with the application configuration, remove its symlink:
 
 ```bash
 sudo rm /etc/nginx/sites-enabled/default
 ```
 
-Test the configuration before reloading Nginx:
+Only do this if the default site is actually enabled and needs to be removed.
+
+## 7.6 Test Nginx
+
+Always test the configuration before reloading:
 
 ```bash
 sudo nginx -t
@@ -375,32 +660,59 @@ sudo nginx -t
 If the test succeeds:
 
 ```bash
-sudo systemctl restart nginx
 sudo systemctl enable nginx
+sudo systemctl restart nginx
 ```
 
-Nginx should now serve the production frontend on the Pi's HTTP address.
+The application should now be accessible at:
 
-## 8. Run FastAPI as a systemd Service
+```text
+http://localhost
+```
 
-Running Uvicorn in a terminal is useful for testing, but the production backend should run in the background and start automatically after a reboot.
+---
 
-First, determine the Linux username and home directory:
+# 8. FastAPI systemd Service
+
+## 8.1 Purpose
+
+Running Uvicorn manually requires a terminal to remain open.
+
+For production, the backend runs as a systemd-managed service.
+
+This provides:
+
+- Background execution.
+- Automatic startup after reboot.
+- Service status monitoring.
+- Automatic restart after certain failures.
+- Centralized logs.
+
+## 8.2 Identify the Linux Username
+
+Run:
 
 ```bash
 whoami
+```
+
+Check the home directory:
+
+```bash
 echo "$HOME"
 ```
 
-The example below uses `/home/pi` and the user `pi` only as placeholders. Replace them with the actual username and paths on the Raspberry Pi.
+The examples below use `pi` and `/home/pi` as placeholders.
 
-Create the service file:
+Replace them with the actual Raspberry Pi username and home directory.
+
+## 8.3 Create the Service File
 
 ```bash
 sudo nano /etc/systemd/system/printlab.service
 ```
 
-Example service configuration:
+Example configuration:
 
 ```ini
 [Unit]
@@ -419,28 +731,39 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Replace `pi` and `/home/pi` with the actual account and home directory. Keep the one-worker configuration appropriate for the Raspberry Pi's limited memory.
+Replace the example username and paths with the actual installation values.
 
-Tell systemd to reload its service definitions:
+The single-worker configuration is intentional because the Raspberry Pi has limited memory.
+
+## 8.4 Reload systemd
 
 ```bash
 sudo systemctl daemon-reload
 ```
 
-Enable the service at boot and start it now:
+## 8.5 Enable and Start the Service
+
+Enable automatic startup:
 
 ```bash
 sudo systemctl enable printlab
+```
+
+Start the backend:
+
+```bash
 sudo systemctl start printlab
 ```
 
-Check its status:
+## 8.6 Check Service Status
 
 ```bash
 sudo systemctl status printlab
 ```
 
-View recent logs:
+## 8.7 View Logs
+
+Display recent logs:
 
 ```bash
 sudo journalctl -u printlab -n 50 --no-pager
@@ -452,89 +775,437 @@ Follow logs live:
 sudo journalctl -u printlab -f
 ```
 
-Restart the backend after changing backend code or configuration:
+## 8.8 Restart the Backend
+
+After changing backend code or configuration:
 
 ```bash
 sudo systemctl restart printlab
 ```
 
-The service name in these commands must match the filename `printlab.service`.
-
-## 9. Chromium Kiosk Mode
-
-The Raspberry Pi is also used as a dedicated workstation. Chromium kiosk mode opens the inventory application full-screen, without requiring someone to manually open a browser and enter the address.
-
-The desktop should be configured to log in automatically to the intended local user. Raspberry Pi OS releases use different desktop environments and startup mechanisms, so check the installed release before choosing an autostart file.
-
-Check the OS release and desktop session:
-
-```bash
-cat /etc/os-release
-echo "$XDG_CURRENT_DESKTOP"
-echo "$XDG_SESSION_TYPE"
-```
-
-Check which Chromium command is installed:
-
-```bash
-command -v chromium
-command -v chromium-browser
-```
-
-The kiosk launch command is typically one of the following, depending on the installed executable:
-
-```bash
-chromium --kiosk --noerrdialogs --disable-infobars http://localhost
-```
-
-or:
-
-```bash
-chromium-browser --kiosk --noerrdialogs --disable-infobars http://localhost
-```
-
-Use the command that exists on the system. The desktop autostart configuration should launch it after the graphical session is ready. The exact autostart file depends on the Raspberry Pi OS release and desktop environment; do not assume that an LXDE autostart path and a labwc autostart path are interchangeable.
-
-After configuring kiosk startup, reboot and verify that the desktop opens the inventory application automatically.
-
-## 10. Verify the Deployment
-
-Test each layer separately so that a failure can be narrowed down.
-
-### Backend
-
-Check the service:
+Check the status afterward:
 
 ```bash
 sudo systemctl status printlab
 ```
 
-Check the backend locally:
+The service name must match the configured service file.
+
+---
+
+# 9. Chromium Kiosk Mode
+
+## 9.1 Purpose
+
+The Raspberry Pi operates as a dedicated inventory workstation.
+
+Chromium kiosk mode opens the application in a full-screen browser window.
+
+This removes the need for someone to manually open a browser and enter the application address.
+
+## 9.2 Check the Desktop Environment
+
+Raspberry Pi OS versions may use different desktop environments and startup mechanisms.
+
+Check the installed release:
+
+```bash
+cat /etc/os-release
+```
+
+Check the desktop session:
+
+```bash
+echo "$XDG_CURRENT_DESKTOP"
+echo "$XDG_SESSION_TYPE"
+```
+
+## 9.3 Check Chromium
+
+Determine which Chromium executable is installed:
+
+```bash
+command -v chromium
+```
+
+Or:
+
+```bash
+command -v chromium-browser
+```
+
+## 9.4 Kiosk Launch Command
+
+Depending on the installed executable, the launch command may be:
+
+```bash
+chromium --kiosk --noerrdialogs --disable-infobars http://localhost
+```
+
+Or:
+
+```bash
+chromium-browser --kiosk --noerrdialogs --disable-infobars http://localhost
+```
+
+Use the executable that actually exists on the Raspberry Pi.
+
+## 9.5 Automatic Startup
+
+The desktop should be configured to log in automatically to the intended local user and launch Chromium once the graphical session is ready.
+
+The exact autostart configuration depends on the installed Raspberry Pi OS version and desktop environment.
+
+Do not assume that older LXDE autostart instructions apply to newer labwc-based desktop environments.
+
+After configuring autostart:
+
+1. Save the configuration.
+2. Reboot the Raspberry Pi.
+3. Verify that the desktop loads.
+4. Confirm Chromium opens automatically.
+5. Confirm the application appears in kiosk mode.
+
+Kiosk mode is a display feature, not an authentication or authorization mechanism.
+
+---
+
+# 10. Updating the Application
+
+This is the normal procedure for deploying new features and bug fixes after updating the GitHub repository.
+
+The backend and frontend have separate deployment steps.
+
+The most important rule is that application updates must not overwrite the production SQLite database.
+
+## 10.1 Before Updating
+
+Before deploying an update:
+
+1. Confirm the current application is working.
+2. Identify the actual production database path.
+3. Back up the database.
+4. Confirm that the intended source-code changes are available.
+5. Check whether the update includes database schema changes.
+6. Review any new backend dependencies.
+
+Do not assume that replacing source files automatically updates the database safely.
+
+## 10.2 Back Up the Database
+
+First identify the actual SQLite database path from the backend configuration.
+
+Do not guess the filename or location.
+
+Stop the backend:
+
+```bash
+sudo systemctl stop printlab
+```
+
+Create a backup directory:
+
+```bash
+mkdir -p ~/printlab-backups
+```
+
+Once the real database path has been confirmed, use SQLite's backup command:
+
+```bash
+sqlite3 /path/to/actual/database.db ".backup '/home/pi/printlab-backups/pre-update-backup.db'"
+```
+
+Replace the example paths with the actual locations.
+
+Verify the backup:
+
+```bash
+ls -lh ~/printlab-backups/
+```
+
+Keep the backup until the update has been successfully verified.
+
+## 10.3 Retrieve the Updated Code
+
+Navigate to the project directory:
+
+```bash
+cd ~/print-lab-inventory
+```
+
+Check the Git status:
+
+```bash
+git status
+```
+
+If the working tree is clean:
+
+```bash
+git pull origin main
+```
+
+If there are local changes, review and preserve them before pulling.
+
+If GitHub is inaccessible from the school network, download the updated repository on another computer and transfer the required files using an approved method.
+
+Do not delete the existing project directory and clone a new copy over it.
+
+## 10.4 Update Backend Dependencies
+
+Navigate to the backend:
+
+```bash
+cd ~/print-lab-inventory/backend
+```
+
+Activate the virtual environment:
+
+```bash
+source .venv/bin/activate
+```
+
+Install updated dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+If no dependencies have changed, reinstalling packages may not be necessary.
+
+If the update introduces database migrations, follow the migration instructions supplied with that release before starting the application.
+
+## 10.5 Deploy Backend Changes
+
+The updated backend source files must be present in the Raspberry Pi project directory.
+
+Preserve:
+
+- The production SQLite database.
+- Production credentials.
+- Environment-specific configuration.
+- Any required local configuration files.
+
+Review the backend configuration before restarting the service.
+
+## 10.6 Build the New Frontend
+
+On the development computer, navigate to the frontend directory:
+
+```bash
+cd frontend
+```
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Generate the production build:
+
+```bash
+npm run build
+```
+
+The production files will be created in:
+
+```text
+frontend/dist/
+```
+
+## 10.7 Transfer the New Frontend
+
+Transfer the build to the Raspberry Pi:
+
+```bash
+scp -r dist/. <username>@<raspberry-pi-ip>:~/frontend-dist/
+```
+
+Replace the placeholders with the actual Linux username and Raspberry Pi IP address.
+
+Verify that the transferred directory contains the new build before continuing.
+
+## 10.8 Replace the Production Frontend
+
+The production frontend is served from:
+
+```text
+/var/www/printlab/
+```
+
+Create a backup of the existing frontend:
+
+```bash
+sudo cp -a /var/www/printlab /var/www/printlab-backup
+```
+
+Synchronize the new build:
+
+```bash
+sudo rsync -a --delete ~/frontend-dist/ /var/www/printlab/
+```
+
+Set ownership:
+
+```bash
+sudo chown -R www-data:www-data /var/www/printlab
+```
+
+**Important:** The `--delete` option removes destination files that are not present in the new build.
+
+Only use it after confirming that:
+
+- The destination is `/var/www/printlab/`.
+- The source is the correct `frontend-dist/` directory.
+- The new build is complete.
+
+Never use this command against the project directory or database directory.
+
+## 10.9 Restart the Backend
+
+Start the backend:
+
+```bash
+sudo systemctl start printlab
+```
+
+Check its status:
+
+```bash
+sudo systemctl status printlab
+```
+
+Inspect recent logs:
+
+```bash
+sudo journalctl -u printlab -n 50 --no-pager
+```
+
+## 10.10 Reload Nginx if Necessary
+
+If the Nginx configuration was changed:
+
+```bash
+sudo nginx -t
+```
+
+If the test succeeds:
+
+```bash
+sudo systemctl reload nginx
+```
+
+If only frontend static files were replaced, an Nginx reload is normally unnecessary.
+
+## 10.11 Verify the Update
+
+Open:
+
+```text
+http://localhost
+```
+
+Verify that:
+
+- The frontend loads successfully.
+- API requests work.
+- Existing inventory is still present.
+- Spool weights are correct.
+- Reservations are still present.
+- Print requests are accessible.
+- Machine assignments are correct.
+- Updated features work.
+- No unexpected backend errors appear.
+
+If the browser displays an older version of the frontend, perform a hard refresh.
+
+## 10.12 Reboot Verification
+
+After the application has been tested:
+
+```bash
+sudo reboot
+```
+
+After restarting, verify that:
+
+- Nginx starts automatically.
+- The backend starts automatically.
+- Chromium opens in kiosk mode.
+- The application loads.
+- Existing inventory data remains available.
+
+## 10.13 Important Update Rules
+
+- Never delete the production database during a code update.
+- Always back up the database before deploying changes.
+- Do not overwrite production credentials or environment configuration.
+- Build the frontend on the development computer.
+- Restart the backend after deploying backend changes.
+- Test Nginx configuration changes before reloading.
+- Apply database migrations only when required by the update.
+- Verify inventory, reservations, and print requests after deployment.
+
+---
+
+# 11. Deployment Verification
+
+Testing each component independently makes troubleshooting easier.
+
+## 11.1 Check the Backend
+
+```bash
+sudo systemctl status printlab
+```
+
+## 11.2 Test the Backend Locally
+
+If the application implements a `/health` endpoint:
 
 ```bash
 curl http://127.0.0.1:8000/health
 ```
 
-The health endpoint must exist in the running application for this exact test to work. The interactive API documentation may also be available locally at:
+If that endpoint does not exist, use an actual API route or the interactive API documentation.
 
-`http://127.0.0.1:8000/docs`
+## 11.3 Check the API Documentation
 
-### Nginx and frontend
+Open:
 
-Check Nginx:
+```text
+http://127.0.0.1:8000/docs
+```
+
+This provides the current FastAPI endpoint definitions and helps verify that the backend is responding.
+
+## 11.4 Check Nginx
+
+Test the configuration:
 
 ```bash
 sudo nginx -t
+```
+
+Check the service:
+
+```bash
 sudo systemctl status nginx
 ```
 
-Open the application on the Pi:
+## 11.5 Test the Frontend
 
-`http://localhost`
+On the Raspberry Pi, open:
 
-### Network access from another device
+```text
+http://localhost
+```
 
-Find the Pi's local IP address:
+The React application should load through Nginx.
+
+## 11.6 Access from Another Device
+
+Find the Raspberry Pi's current IP address:
 
 ```bash
 hostname -I
@@ -542,139 +1213,455 @@ hostname -I
 
 From another device permitted on the same network, open:
 
-`http://<raspberry-pi-ip-address>`
+```text
+http://<raspberry-pi-ip-address>
+```
 
-Replace the placeholder with the Pi's actual local IP address. School networks may isolate wireless clients or block device-to-device traffic, so a working local browser does not automatically guarantee access from every other device.
+Replace the placeholder with the actual address.
 
-### Reboot test
+School networks may restrict communication between devices, so local access on the Pi does not guarantee access from every other device.
 
-Restart the Pi:
+## 11.7 Reboot Test
+
+Restart the Raspberry Pi:
 
 ```bash
 sudo reboot
 ```
 
-After it boots, verify that:
+Verify:
+
 - Nginx is running.
-- The FastAPI systemd service is running.
-- The application loads at `http://localhost`.
-- Chromium opens in kiosk mode, if kiosk autostart is enabled.
-- Existing inventory data is still present.
+- FastAPI is running.
+- The frontend loads.
+- Chromium launches in kiosk mode.
+- Existing database records remain available.
 
-## 11. Common Troubleshooting
+---
 
-### Git clone fails on port 443
+# 12. Common Troubleshooting
 
-A message such as `Failed to connect to github.com port 443` indicates that the Pi could not establish the HTTPS connection to GitHub. A school network may block or restrict this connection. Test with `curl -I https://github.com`, then try an approved alternative network or download-and-transfer workflow if permitted.
+## 12.1 GitHub Connection Fails on Port 443
 
-### Python virtual environment is not active
+Example:
 
-Navigate to the backend directory and activate it:
+```text
+Failed to connect to github.com port 443
+```
+
+Possible cause:
+
+The network may restrict outbound HTTPS connections.
+
+Test:
+
+```bash
+curl -I https://github.com
+```
+
+And:
+
+```bash
+git ls-remote https://github.com/Mark-A-Gallagher/print-lab-inventory.git
+```
+
+Possible solutions:
+
+- Use another permitted network.
+- Download the repository as a ZIP on another computer.
+- Transfer the project using USB.
+- Ask school IT to review the network restriction.
+
+## 12.2 Python Virtual Environment Is Not Active
+
+Activate it:
 
 ```bash
 cd ~/print-lab-inventory/backend
 source .venv/bin/activate
 ```
 
-If the command reports that the file does not exist, check that `.venv` was created in the backend directory.
+If the command fails, verify that `.venv` exists in the backend directory.
 
-### Frontend loads but API calls fail
+## 12.3 Frontend Loads but API Requests Fail
 
-1. Open the browser developer tools and inspect the Console and Network tabs.
-2. Read the exact failed request URL and browser error.
-3. Confirm that FastAPI is running.
-4. Confirm that Nginx forwards the API route to the backend.
-5. If the browser reports a CORS preflight error and the page origin is `http://localhost`, confirm that `http://localhost` is included in FastAPI's `allow_origins` list.
-6. Restart FastAPI after changing its CORS configuration.
+Possible causes:
 
-A CORS error is different from a backend connection-refused error. The former concerns the browser's permission to read a cross-origin response; the latter usually means the target service is not reachable at the requested address and port.
+- Backend service is stopped.
+- Frontend API address is incorrect.
+- Nginx is missing an API proxy route.
+- FastAPI CORS configuration is incorrect.
+- An API endpoint has changed.
 
-### FastAPI code or configuration changed
+Troubleshooting:
 
-For a foreground test server, stop it with `Ctrl+C` and start it again. For the systemd-managed production service:
+1. Open browser developer tools.
+2. Inspect the Console and Network tabs.
+3. Identify the exact failed request URL.
+4. Check the backend service.
+5. Inspect the Nginx configuration.
+6. Check FastAPI logs.
+7. Verify CORS if the browser reports a preflight error.
+
+A CORS error and a connection-refused error are different problems.
+
+## 12.4 CORS Error on `http://localhost`
+
+Confirm that the FastAPI CORS configuration includes:
+
+```python
+"http://localhost"
+```
+
+After modifying the backend:
 
 ```bash
 sudo systemctl restart printlab
 ```
 
-### Nginx configuration changed
+## 12.5 Backend Service Will Not Start
 
-Test the configuration first:
-
-```bash
-sudo nginx -t
-```
-
-Then reload or restart Nginx:
+Check:
 
 ```bash
-sudo systemctl reload nginx
+sudo systemctl status printlab
 ```
 
-If reload fails, inspect the error output and Nginx logs before proceeding.
-
-### Check service logs
-
-Backend:
+View detailed logs:
 
 ```bash
 sudo journalctl -u printlab -n 100 --no-pager
 ```
 
-Nginx service:
+Common causes:
+
+- Incorrect service username.
+- Incorrect working directory.
+- Incorrect virtual environment path.
+- Missing Python dependencies.
+- Invalid Python code.
+- Incorrect database configuration.
+- Missing environment variables.
+- Database permission problems.
+
+## 12.6 Nginx Returns a 502 Bad Gateway
+
+A 502 response generally means Nginx cannot communicate successfully with the backend.
+
+Check:
 
 ```bash
-sudo journalctl -u nginx -n 100 --no-pager
+sudo systemctl status printlab
 ```
 
-## 12. Maintenance and Data Protection
-
-### Database location
-
-The SQLite database path is determined by the backend configuration and its working directory. Do not assume the location: inspect the backend settings and confirm which database file the running service uses.
-
-The live database must not be committed to Git.
-
-### Backups
-
-Create regular SQLite backups and store copies somewhere other than the same microSD card. A backup left only on the Raspberry Pi does not protect against microSD failure.
-
-SQLite provides a backup command through its command-line utility. Once the actual database path is confirmed, a backup can be made with:
+Inspect logs:
 
 ```bash
-sqlite3 /path/to/lab_inventory.db ".backup '/path/to/backup/lab_inventory_backup.db'"
+sudo journalctl -u printlab -n 100 --no-pager
 ```
 
-Replace both paths with real paths. Test restoration using a separate test database file before relying on a backup for recovery.
+Verify that Uvicorn is listening on:
 
-### Updating the application
+```text
+127.0.0.1:8000
+```
 
-A typical update process is:
+Check the Nginx proxy configuration and confirm that the backend service is running.
 
-1. Back up the live database.
-2. Retrieve the intended source-code revision on the development computer or Pi, as appropriate.
-3. Install any changed backend dependencies in the virtual environment.
-4. Build the frontend on the development computer.
-5. Transfer the new production build to the Pi.
-6. Update backend files and configuration carefully.
-7. Restart the backend service.
-8. Test the application through Nginx.
-9. Confirm that existing inventory data remains intact.
+## 12.7 Nginx Configuration Errors
 
-Do not overwrite the database when deploying application code.
+Test the configuration:
 
-## 13. Security and Network Considerations
+```bash
+sudo nginx -t
+```
 
-- Keep the application on the intended local network.
-- Do not expose the development server or backend port directly to the public internet.
-- Keep the backend bound to `127.0.0.1` when Nginx is the intended entry point.
-- Do not commit administrator credentials, `.env` files, tokens, or database files.
-- Kiosk mode does not provide authentication or authorization.
-- A local network is not automatically a trusted network. Review access control and the school's network policies before allowing broader access.
-- Keep off-device database backups and periodically test restoration.
+Review the site configuration:
 
-## 14. Deployment Summary
+```bash
+sudo nano /etc/nginx/sites-available/printlab
+```
 
-The Raspberry Pi 3 Model B runs the 3D Print Lab Inventory System using Raspberry Pi OS 32-bit. Nginx serves the production React frontend and forwards API requests to FastAPI. Uvicorn runs FastAPI as a systemd-managed service, while SQLAlchemy communicates with the local SQLite database. Chromium launches the application in kiosk mode to provide a dedicated inventory workstation.
+After correcting the problem:
 
-The frontend is built on a separate computer to reduce resource use on the Pi. The deployment is intended for local lab use and is documented here so the installation, configuration, troubleshooting, and maintenance process can be repeated.
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+## 12.8 Frontend Shows an Old Version
+
+Possible causes:
+
+- Old frontend files were not replaced.
+- The production build was not regenerated.
+- The build was transferred to the wrong directory.
+- The browser has cached old assets.
+
+Check the deployed files:
+
+```bash
+ls -lah /var/www/printlab/
+```
+
+Rebuild and transfer the frontend if necessary.
+
+Perform a hard refresh in the browser.
+
+## 12.9 Application Data Appears Missing
+
+Do not immediately create a new database or delete existing files.
+
+First:
+
+1. Stop the backend.
+2. Inspect the database configuration.
+3. Verify the database file path.
+4. Check whether a different working directory is being used.
+5. Check file permissions.
+6. Inspect the backend logs.
+
+The database may still exist, but the application may be pointing to a different file.
+
+Preserve the original database before attempting recovery.
+
+## 12.10 Chromium Does Not Start Automatically
+
+Check the operating system:
+
+```bash
+cat /etc/os-release
+```
+
+Check the desktop environment:
+
+```bash
+echo "$XDG_CURRENT_DESKTOP"
+```
+
+Verify that the kiosk command uses the installed Chromium executable.
+
+Review the desktop autostart configuration and confirm that Chromium launches after the graphical session is ready.
+
+---
+
+# 13. Database Persistence and Backups
+
+## 13.1 Database Persistence
+
+Application data is stored in SQLite.
+
+Turning off the Raspberry Pi does not normally erase SQLite data.
+
+The database remains on the microSD card after:
+
+- Shutting down the application.
+- Restarting the backend.
+- Restarting the Raspberry Pi.
+- Powering off the Raspberry Pi.
+
+However, data persistence depends on the database file and storage remaining intact.
+
+Unexpected power loss, microSD failure, filesystem corruption, or accidental deletion can cause data loss.
+
+Always shut down the Raspberry Pi properly whenever possible.
+
+## 13.2 Locate the Production Database
+
+The SQLite database path is determined by the backend configuration.
+
+Do not assume that the database is stored in the repository root or that it uses a particular filename.
+
+Inspect the backend configuration and confirm the database file used by the running application.
+
+The development configuration has used a SQLite URL resembling:
+
+```text
+sqlite:///./data/lab_inventory.db
+```
+
+The resolved production location depends on the application's working directory and configuration.
+
+## 13.3 Create a Database Backup
+
+Create a backup directory:
+
+```bash
+mkdir -p ~/printlab-backups
+```
+
+Stop the backend:
+
+```bash
+sudo systemctl stop printlab
+```
+
+After confirming the actual database path, create a backup:
+
+```bash
+sqlite3 /path/to/lab_inventory.db ".backup '/home/pi/printlab-backups/lab_inventory_backup.db'"
+```
+
+Replace the example paths with the actual database and home-directory paths.
+
+Verify the backup:
+
+```bash
+ls -lh ~/printlab-backups/
+```
+
+Restart the backend:
+
+```bash
+sudo systemctl start printlab
+```
+
+## 13.4 Store Backups Outside the Raspberry Pi
+
+A backup stored only on the same microSD card does not protect against card failure.
+
+Copy important backups to another device or storage location.
+
+Possible destinations include:
+
+- A development computer.
+- An external USB drive.
+- An approved school storage location.
+
+## 13.5 Restore a Database Backup
+
+Restoration should only be performed when necessary.
+
+Before restoring:
+
+1. Stop the backend.
+2. Identify the current production database.
+3. Preserve a copy of the current database.
+4. Confirm that the backup is valid.
+5. Restore into the intended database location.
+6. Verify ownership and permissions.
+7. Start the backend.
+8. Check inventory, reservations, and print requests.
+
+Stop the backend:
+
+```bash
+sudo systemctl stop printlab
+```
+
+Preserve the current database:
+
+```bash
+cp /path/to/lab_inventory.db /path/to/lab_inventory_before_restore.db
+```
+
+Restore the backup only after confirming both paths:
+
+```bash
+cp /home/pi/printlab-backups/lab_inventory_backup.db /path/to/lab_inventory.db
+```
+
+Restart:
+
+```bash
+sudo systemctl start printlab
+```
+
+Check:
+
+```bash
+sudo systemctl status printlab
+```
+
+Verify the restored data through the application.
+
+Never restore a backup over the live database without preserving the existing file first.
+
+## 13.6 Test Backup Restoration
+
+Periodically test backups using a separate test database.
+
+A successful backup command alone does not prove that the database can be restored and used correctly.
+
+---
+
+# 14. Security and Network Considerations
+
+The application is designed for local school network use.
+
+Important considerations:
+
+- Do not expose the backend port directly to the public internet.
+- Keep Uvicorn bound to `127.0.0.1` when using Nginx as the reverse proxy.
+- Do not commit administrator credentials, tokens, or `.env` files.
+- Do not commit the production SQLite database.
+- Follow school network and IT policies.
+- Restrict administrative functionality to authorized users.
+- Do not treat Chromium kiosk mode as an authentication mechanism.
+- Store important database backups outside the Raspberry Pi.
+- Review access controls before allowing additional devices to connect.
+
+A local network should not automatically be considered a fully trusted network.
+
+---
+
+# 15. Maintenance Checklist
+
+## Routine Maintenance
+
+- [ ] Verify that the application loads.
+- [ ] Check that the backend service is running.
+- [ ] Check that Nginx is running.
+- [ ] Verify that inventory information is correct.
+- [ ] Confirm that print requests are accessible.
+- [ ] Review backend logs if unexpected behavior occurs.
+- [ ] Create database backups.
+- [ ] Copy important backups off the Raspberry Pi.
+
+## Before Deploying Updates
+
+- [ ] Confirm the intended source-code revision.
+- [ ] Back up the production database.
+- [ ] Check for dependency changes.
+- [ ] Check for database schema changes.
+- [ ] Build the frontend on a separate computer.
+- [ ] Transfer the production build.
+- [ ] Update backend files carefully.
+- [ ] Restart the backend.
+- [ ] Verify API functionality.
+- [ ] Verify inventory and reservations.
+- [ ] Verify frontend functionality.
+
+## After Deploying Updates
+
+- [ ] Confirm the application loads.
+- [ ] Check backend logs.
+- [ ] Confirm existing data remains present.
+- [ ] Verify new functionality.
+- [ ] Confirm automatic startup still works.
+- [ ] Verify that the Raspberry Pi can be rebooted without losing application data.
+
+---
+
+# 16. Deployment Summary
+
+The 3D Print Lab Inventory System runs on a Raspberry Pi 3 Model B using Raspberry Pi OS 32-bit.
+
+The production architecture consists of:
+
+- React and TypeScript for the frontend.
+- FastAPI for backend application logic.
+- Uvicorn for running the backend.
+- SQLAlchemy for database interaction.
+- SQLite for persistent application data.
+- Nginx for frontend hosting and API reverse proxying.
+- systemd for managing the backend process.
+- Chromium for the kiosk interface.
+
+The frontend is built on a separate development computer and transferred to the Raspberry Pi to reduce resource usage.
+
+The backend starts automatically through systemd, while Nginx serves the application to the local network.
+
+The SQLite database persists independently of application code updates and must be backed up regularly.
+
+This deployment provides a maintainable local hosting solution for the school's 3D printing laboratory.
