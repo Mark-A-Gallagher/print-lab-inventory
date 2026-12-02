@@ -5,6 +5,7 @@ import SpoolCard from "../components/SpoolCard";
 import Modal from "../components/Modal";
 import SpoolForm from "../components/SpoolForm";
 import type { Spool } from "../types";
+import { filterSpoolsByColor } from "../utils/spoolSearch";
 import "./Inventory.css";
 
 export default function Inventory() {
@@ -32,9 +33,7 @@ export default function Inventory() {
         }
     };
 
-    const filteredSpools = spools.filter((spool) =>
-        spool.id.toString().includes(searchTerm)
-    );
+    const filteredSpools = filterSpoolsByColor(spools, searchTerm);
 
     if (loading) return <div className="loading">Loading inventory...</div>;
     if (error) return <div className="error">Error: {error}</div>;
@@ -55,7 +54,7 @@ export default function Inventory() {
                 <div className="search-box">
                     <input
                         type="text"
-                        placeholder="Search by spool ID..."
+                        placeholder="Search by spool color..."
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                     />

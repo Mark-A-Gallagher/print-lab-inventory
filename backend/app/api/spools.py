@@ -163,7 +163,10 @@ def get_next_spool_id(db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/", response_model=list[SpoolOut])
-def list_spools(db: Session = Depends(get_db)) -> list[SpoolOut]:  # noqa: B008
+def list_spools(
+    color: str | None = None,
+    db: Session = Depends(get_db),
+) -> list[SpoolOut]:  # noqa: B008
     """
     Retrieve all spools with their derived fields.
 
@@ -177,6 +180,16 @@ def list_spools(db: Session = Depends(get_db)) -> list[SpoolOut]:  # noqa: B008
         List of all spools with derived fields attached
     """
     spools = db.query(Spool).all()
+
+    if color:
+        normalized = color.strip().lower()
+        filtered = []
+        for spool in spools:
+            material = db.get(Material, spool.material_id)
+            spool_color = (material.color or "") if material else ""
+            if normalized in spool_color.strip().lower():
+                filtered.append(spool)
+        spools = filtered
 
     response = []
     for spool in spools:

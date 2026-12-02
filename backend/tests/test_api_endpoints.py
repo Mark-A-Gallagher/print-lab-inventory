@@ -737,3 +737,35 @@ def test_spool_date_opened_can_remain_empty(client):
     fetched = client.get(f"/spools/{spool['id']}")
     assert fetched.status_code == 200
     assert fetched.json()["date_opened"] is None
+
+
+def test_spool_color_search_exact_partial_and_case_insensitive(client):
+    blue = _make_material(client, name="PLA", color="Blue")
+    light_blue = _make_material(client, name="PETG", color="Light Blue")
+    red = _make_material(client, name="ABS", color="Red")
+
+    blue_spool = _make_spool(client, blue)
+    light_blue_spool = _make_spool(client, light_blue)
+    red_spool = _make_spool(client, red)
+
+    exact = client.get("/spools/?color=Red")
+    assert exact.status_code == 200
+    assert {item["id"] for item in exact.json()} == {red_spool["id"]}
+
+    partial = client.get("/spools/?color=blu")
+    assert partial.status_code == 200
+    partial_ids = {item["id"] for item in partial.json()}
+    assert partial_ids == {blue_spool["id"], light_blue_spool["id"]}
+
+    capitalized = client.get("/spools/?color=lIgHt BlUe")
+    assert capitalized.status_code == 200
+    assert [item["id"] for item in capitalized.json()] == [light_blue_spool["id"]]
+
+
+def test_spool_color_search_returns_empty_for_no_match(client):
+    material_id = _make_material(client, name="PLA", color="Red")
+    _make_spool(client, material_id)
+
+    response = client.get("/spools/?color=Green")
+    assert response.status_code == 200
+    assert response.json() == []
