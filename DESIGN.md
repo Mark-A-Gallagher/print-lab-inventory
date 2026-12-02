@@ -1,187 +1,304 @@
-# 3D Print Lab Inventory System --- Design Specification
 
-## 1. Project Goals
+# 3D Print Lab Inventory System — Design Specification
 
-Build an inventory and print-request management system for a school 3D
-printing lab (\~10 users: a small number of teachers/admins and
-students). The system must:
+## 1. Project Overview
 
--   Track filament at the level of individual spools, not just
-    materials.
--   Allow print requests to check filament availability before printing.
--   Prevent two requests from over-committing the same filament.
--   Provide a truthful, auditable history of everything that happened to
-    the inventory --- not just its current snapshot.
--   Stay simple enough to build and reason about at this scale (10
-    users, a handful of machines, low request volume). Do not
-    pre-engineer for scale, auth complexity, or hosting concerns the
-    project doesn't have yet.
+The 3D Print Lab Inventory System is a full-stack web application designed to manage filament inventory, 3D printers, and print requests for a school 3D printing lab.
 
-Release strategy is usable-release-driven, not phase-driven --- see
-Section 10 for the release/testing sequence.
+The application is intended for a small group of teachers, administrators, and students. Its design prioritizes accurate inventory tracking, straightforward workflows, and an auditable history of inventory changes.
 
-## 2. Architecture
+### 1.1 Primary Goals
 
-### 2.1 Application Architecture
+The system must:
 
-``` text
-                 ┌─────────────────────┐
-                 │       React         │
-                 │  TypeScript / UI    │
-                 └──────────┬──────────┘
-                            │
-                           API
-                            │
-                 ┌──────────▼──────────┐
-                 │       FastAPI       │
-                 │ Business Rules      │
-                 │ Validation          │
-                 │ Calculations        │
-                 └──────────┬──────────┘
-                            │
-                       SQLAlchemy
-                            │
-                 ┌──────────▼──────────┐
-                 │       SQLite        │
-                 │ Spools / Materials  │
-                 │ Machines / Requests │
-                 │ Inventory Events    │
-                 │ Reservation Events │
-                 └─────────────────────┘
+- Track filament at the level of individual spools rather than only tracking material types.
+- Track the amount of filament remaining on each spool.
+- Allow print requests to be created and managed through a defined workflow.
+- Check filament availability before allocating filament to a request.
+- Prevent multiple requests from reserving more filament than is available.
+- Track which printer a spool is assigned to.
+- Maintain a history of inventory changes and important actions.
+- Provide a dashboard for viewing relevant lab information.
+- Remain simple enough to maintain and operate on a small local network.
+
+### 1.2 Design Principles
+
+The application follows several important principles:
+
+1. **The backend is authoritative.** The frontend must never be trusted to enforce inventory rules by itself.
+2. **Inventory history matters.** Changes to physical inventory should be recorded rather than silently overwriting historical information.
+3. **Reservations are not physical usage.** Filament allocated to a print request is not considered consumed until usage is recorded.
+4. **Derived values should remain consistent.** Current inventory, reserved quantities, and availability should be calculated from their underlying records.
+5. **Keep the system understandable.** Avoid unnecessary infrastructure and complexity for a small school lab.
+6. **Protect existing data.** Application updates must not accidentally overwrite or delete the production SQLite database.
+
+---
+
+## 2. Application Architecture
+
+### 2.1 Technology Stack
+
+| Component | Technology | Responsibility |
+|---|---|---|
+| Frontend | React | User interface |
+| Frontend language | TypeScript | Type safety and application logic |
+| Frontend build tool | Vite | Development server and production builds |
+| Backend | Python / FastAPI | API endpoints and business rules |
+| ASGI server | Uvicorn | Runs the FastAPI application |
+| ORM | SQLAlchemy | Database access and object-relational mapping |
+| Database | SQLite | Persistent application data |
+| Web server | Nginx | Serves the frontend and proxies API requests |
+| Process management | systemd | Runs the backend automatically |
+| Browser | Chromium | Local kiosk interface |
+
+### 2.2 High-Level Architecture
+
+The application uses a client-server architecture.
+
+```text
+                  User
+                   |
+                   v
+           React / TypeScript
+                   |
+              HTTP Requests
+                   |
+                   v
+               FastAPI
+          +--------+--------+
+          |        |        |
+          v        v        v
+       Routes   Validation  Business
+                            Logic
+                   |
+                   v
+               SQLAlchemy
+                   |
+                   v
+                SQLite
 ```
 
-Critical rule: **the frontend never decides whether an action is
-valid.** The UI may disable a button because an action *looks* invalid,
-but FastAPI must independently re-validate every request. A malformed or
-direct API call must never be able to corrupt inventory state.
+The frontend handles presentation and user interaction. The backend handles validation, calculations, and database operations.
 
-SQLite is used for the current deployment. SQLAlchemy centralizes
-database interactions and makes a future database migration more
-manageable, although migration would still require testing and
-potentially configuration or schema changes. No caching or snapshotting
-layer exists yet --- derived state is computed from events. This is
-intentional: correctness and simplicity are more valuable than
-optimizing a performance problem that does not exist at this scale.
+The frontend communicates with FastAPI through HTTP API requests. SQLAlchemy provides the interface between the backend and SQLite.
 
-The initial application uses a simple named-user selector and a single
-administrator credential for teacher-only actions rather than a full
-user-account system. Authentication and authorization should be
-strengthened if the deployment's users, network exposure, or operational
-requirements make the current approach insufficient.
+### 2.3 Backend Responsibilities
 
-### 2.2 Production Deployment Architecture
+FastAPI is responsible for:
 
-The production application is deployed on a Raspberry Pi 3 Model B.
-Nginx serves the built frontend and acts as the entry point for browser
-requests. API requests are proxied to the FastAPI application running
-under Uvicorn. SQLite stores application data locally on the Pi.
+- Receiving and validating API requests.
+- Enforcing inventory and reservation rules.
+- Calculating current inventory and availability.
+- Managing spool and printer information.
+- Managing print requests.
+- Recording inventory and reservation events.
+- Returning data to the frontend.
+- Rejecting invalid operations before they modify the database.
 
-``` text
-                 Browser / Chromium
-                         |
-                         | HTTP
-                         v
-                  Nginx (port 80)
-                         |
-                +--------+--------+
-                |                 |
-          Frontend files      API requests
-                |                 |
-                v                 v
-          React production     Uvicorn
-              build               |
-                                  v
-                               FastAPI
-                                  |
-                              SQLAlchemy
-                                  |
-                                  v
-                                SQLite
-                         Local database file
-```
+The backend must independently validate every operation, even if the frontend already checked whether the operation appeared valid.
 
-The backend listens on the Pi's loopback interface (`127.0.0.1`) and is
-reached through Nginx. Client devices use Nginx as the application entry
-point rather than connecting directly to the backend port.
+A user should not be able to bypass an inventory restriction by manually sending an API request.
+
+### 2.4 Frontend Responsibilities
+
+React and TypeScript are responsible for:
+
+- Displaying inventory and printer information.
+- Displaying print requests and their statuses.
+- Providing forms for creating and updating records.
+- Displaying relevant inventory history.
+- Showing loading, empty, and error states.
+- Communicating with the backend.
+- Providing feedback when an operation succeeds or fails.
+
+The frontend may perform calculations for display purposes, but the backend remains the authoritative source for whether an operation is permitted.
+
+### 2.5 Database Architecture
+
+SQLite is used as the application's persistent database.
+
+SQLAlchemy centralizes database access and provides a consistent way for the backend to interact with stored records.
+
+The application does not currently require a separate database server. SQLite is appropriate for the expected number of users and relatively low volume of simultaneous operations.
+
+A future migration to another database is possible, but would require testing and potentially changes to configuration, database behavior, and schema management.
+
+---
 
 ## 3. Domain Model
 
-Relatively stable, non-event entities:
+The application contains several primary entities.
 
-``` text
+### 3.1 Material
+
+A material represents a type of filament.
+
+```text
 Material
 ├── id
 ├── name
 └── color (optional)
+```
 
+Examples include:
+
+- PLA
+- PETG
+- ABS
+- TPU
+
+Materials describe the type of filament. They do not represent individual physical spools.
+
+### 3.2 Spool
+
+A spool represents one physical roll of filament.
+
+```text
 Spool
 ├── id
 ├── material_id
 ├── original_filament_weight
 ├── empty_spool_weight
 └── low_stock_threshold
+```
 
+Each spool belongs to a material.
+
+Multiple spools may belong to the same material and color while having different remaining weights.
+
+The spool record contains relatively stable information. Its current filament quantity and current printer assignment are derived from inventory events.
+
+The distinction between a material and a spool is important: two spools of the same material are still separate inventory items.
+
+### 3.3 Machine
+
+A machine represents a physical 3D printer.
+
+```text
 Machine
 ├── id
 ├── name
-└── status (online / offline / etc., simple field — not event-sourced)
+└── status
+```
 
+The machine status is a simple operational field, such as online or offline.
+
+Spool assignment is tracked separately through inventory events.
+
+### 3.4 Print Request
+
+A print request represents a project submitted for printing.
+
+```text
 PrintRequest
 ├── id
-├── requested_by (user)
+├── requested_by
 ├── project_name
 ├── material_id
 ├── amount_required
-└── status (Pending / Approved / Printing / Complete / Rejected)
+└── status
 ```
 
-`Spool` and `Machine` hold descriptive facts about a physical object.
-They do **not** hold current weight or current assignment --- those are
-derived (Sections 4 and 5).
+The request contains information about the project and the amount of filament required.
 
-## 4. Event Streams
+A request can have one or more filament reservations. This allows a request's allocation to be represented separately from the request itself.
 
-Two separate, append-only event streams. Keeping them separate preserves
-a clean domain boundary: a reservation is a *plan*, not a *physical
-change*.
+The request status describes its progress through the printing workflow.
 
-### 4.1 Inventory Events
+Initial status values:
 
-Concern the physical spool.
+- `Pending`
+- `Approved`
+- `Printing`
+- `Complete`
+- `Rejected`
 
-``` text
+The exact transitions permitted between statuses should be enforced by the backend.
+
+---
+
+## 4. Event-Based Inventory Design
+
+### 4.1 Why Events Are Used
+
+The system uses an event-based approach for inventory tracking.
+
+Instead of treating the current filament weight as the only important value, the application records changes that affect the spool.
+
+For example:
+
+```text
+Spool created:       +1000g
+Filament used:        -150g
+Weight adjustment:    -25g
+----------------------------
+Current inventory:    825g
+```
+
+This provides a history of how the current inventory value was reached.
+
+It also makes it possible to investigate mistakes and understand when inventory changed.
+
+The application uses two separate event streams:
+
+1. Inventory events, which describe physical changes to a spool.
+2. Reservation events, which describe filament allocated to print requests.
+
+Keeping these streams separate prevents reserved filament from being confused with filament that has actually been used.
+
+### 4.2 Inventory Events
+
+Inventory events describe changes to a physical spool.
+
+Conceptual structure:
+
+```text
 InventoryEvent
 ├── id
 ├── spool_id
 ├── event_type
-├── quantity_change      (nullable — not every event changes weight)
-├── machine_id           (nullable — only for machine-assignment events)
+├── quantity_change
+├── machine_id
 ├── user_id
-├── related_event_id     (nullable — for corrections/fulfillments)
-├── related_request_id   (nullable — for fulfillment traceability)
+├── related_event_id
+├── related_request_id
 ├── note
 └── created_at
 ```
 
-Event types:
+Fields such as `quantity_change`, `machine_id`, and related identifiers may be nullable when they do not apply to a particular event type.
 
--   `SPOOL_CREATED` --- establishes the spool's starting weight as an
-    event, not a hidden initial field. The full history must always be
-    able to explain the spool's existence from zero.
--   `FILAMENT_USED` --- quantity_change is negative.
--   `WEIGHT_ADJUSTMENT` --- manual re-weigh correction.
--   `SPOOL_CORRECTION` --- compensates for an erroneous prior event;
-    references the event being corrected via `related_event_id`. Never
-    edits or deletes the original.
--   `ASSIGNED_TO_MACHINE` --- sets `machine_id`, no `quantity_change`.
--   `REMOVED_FROM_MACHINE` --- clears assignment, no `quantity_change`.
--   (Later, optional) `SPOOL_ARCHIVED`
+#### Inventory Event Types
 
-### 4.2 Reservation Events
+| Event | Purpose |
+|---|---|
+| `SPOOL_CREATED` | Records the initial filament quantity when a spool is added. |
+| `FILAMENT_USED` | Records filament physically consumed from a spool. |
+| `WEIGHT_ADJUSTMENT` | Records a manual change after weighing or checking a spool. |
+| `SPOOL_CORRECTION` | Records a correction to an earlier event without deleting the original. |
+| `ASSIGNED_TO_MACHINE` | Records that a spool was assigned to a printer. |
+| `REMOVED_FROM_MACHINE` | Records that a spool was removed from a printer. |
+| `SPOOL_ARCHIVED` | Optional future event for retiring a spool from active inventory. |
 
-Concern planned, not-yet-physical filament usage.
+A `SPOOL_CREATED` event establishes the starting inventory of a spool.
 
-``` text
+A `FILAMENT_USED` event normally contains a negative quantity.
+
+A `WEIGHT_ADJUSTMENT` event may increase or decrease the calculated inventory.
+
+A `SPOOL_CORRECTION` event compensates for an incorrect historical event. It should reference the event being corrected.
+
+Machine assignment events do not change filament weight.
+
+### 4.3 Reservation Events
+
+Reservation events describe filament allocated to a print request.
+
+They do not represent physical filament consumption.
+
+Conceptual structure:
+
+```text
 ReservationEvent
 ├── id
 ├── spool_id
@@ -189,390 +306,753 @@ ReservationEvent
 ├── event_type
 ├── amount
 ├── user_id
-├── related_event_id   (nullable — links fulfillment to its RESERVATION_CREATED)
+├── related_event_id
 └── created_at
 ```
 
-Event types:
+#### Reservation Event Types
 
--   `RESERVATION_CREATED`
--   `RESERVATION_RELEASED`
--   `RESERVATION_FULFILLED`
+| Event | Purpose |
+|---|---|
+| `RESERVATION_CREATED` | Allocates filament from a spool to a print request. |
+| `RESERVATION_RELEASED` | Releases a previously active reservation. |
+| `RESERVATION_FULFILLED` | Marks a reservation as consumed through the fulfillment process. |
 
-A reservation never itself changes physical inventory --- see Section
-6.4 for how fulfillment bridges the two streams.
+A reservation is associated with both a spool and a print request.
 
-## 5. Core Invariants
+A request may have multiple reservations, including reservations against different spools. Each allocation must be validated independently against the available filament on its spool.
 
-These are the derivations every other rule and every test are built on.
+A reservation does not reduce the physical inventory total. It only reduces the amount of filament available for other requests.
 
-**Inventory invariant**
+---
 
-``` text
-Current filament (per spool) = sum of quantity_change over all
-                                inventory_events for that spool
+## 5. Core Inventory Calculations
+
+The following calculations define how the system determines the current state of inventory.
+
+### 5.1 Current Filament
+
+Current filament is calculated by adding all inventory quantity changes for a spool.
+
+```text
+Current Filament =
+    SUM(quantity_change)
+    for all inventory events belonging to the spool
 ```
 
-**Reservation invariant**
+Example:
 
-``` text
-Reserved filament (per spool) = sum(RESERVATION_CREATED amounts)
-                                 − sum(RESERVATION_RELEASED amounts)
-                                 − sum(RESERVATION_FULFILLED amounts)
+```text
+SPOOL_CREATED:       +1000g
+FILAMENT_USED:        -150g
+WEIGHT_ADJUSTMENT:     -25g
+
+Current Filament = 825g
 ```
 
-**Availability invariant**
+### 5.2 Reserved Filament
 
-``` text
-Available filament (per spool) = Current filament − Reserved filament
+Reserved filament is calculated from reservation events.
+
+```text
+Reserved Filament =
+    SUM(RESERVATION_CREATED amounts)
+    - SUM(RESERVATION_RELEASED amounts)
+    - SUM(RESERVATION_FULFILLED amounts)
 ```
 
-**Machine assignment invariant**
+Only active reservations count toward the reserved total.
 
-``` text
-Current machine (per spool) = machine_id of the latest valid
-                               ASSIGNED_TO_MACHINE / REMOVED_FROM_MACHINE
-                               event for that spool
+A released or fulfilled reservation no longer reduces available filament.
+
+### 5.3 Available Filament
+
+Available filament represents the quantity that can still be allocated to another request.
+
+```text
+Available Filament =
+    Current Filament - Reserved Filament
 ```
 
-**Fulfillment atomicity invariant**
+Example:
 
-``` text
-A RESERVATION_FULFILLED event and its corresponding FILAMENT_USED event
-are created in a single transaction. Both succeed, or neither is persisted.
-Fulfillment is a single atomic domain operation, never two independent writes.
+```text
+Current Filament:   825g
+Reserved Filament:  300g
+------------------------
+Available Filament: 525g
 ```
 
-**Global constraints**
+### 5.4 Machine Assignment
 
-``` text
-Current filament             >= 0
-A spool                      cannot be assigned to two machines simultaneously
-A reservation                cannot exceed available filament at creation time
-A reservation                cannot exceed available filament at fulfillment time (re-validated)
-A released reservation       cannot be released again
-A fulfilled reservation      cannot be fulfilled twice
-Events                       are never edited or deleted, only compensated
+The current machine assignment is derived from the latest valid assignment event for a spool.
+
+```text
+Current Machine =
+    The machine identified by the latest valid
+    ASSIGNED_TO_MACHINE or REMOVED_FROM_MACHINE event.
 ```
 
-## 6. Business Rules
+An assignment event sets the current machine.
 
-Enforced in the API layer, before any event is inserted:
+A removal event clears the current machine.
 
-``` text
-User action
+### 5.5 Derived State
+
+The following values should not be treated as independent sources of truth:
+
+- Current filament weight.
+- Reserved filament.
+- Available filament.
+- Current machine assignment.
+
+They should be calculated from the underlying records and events.
+
+This prevents a stored inventory total from disagreeing with the history used to produce it.
+
+---
+
+## 6. Business Rules and Invariants
+
+The backend must enforce the following rules before inserting events or changing records.
+
+### 6.1 Inventory Rules
+
+- Current filament must never fall below zero.
+- Filament usage cannot exceed the current physical filament on a spool.
+- A weight adjustment must produce a valid resulting inventory quantity.
+- A spool's inventory history must remain available for auditing.
+- Inventory events must not be silently edited or deleted.
+
+Example:
+
+```text
+Current filament: 80g
+Attempted usage:  100g
+Shortfall:         20g
+
+Result: Reject the operation.
+```
+
+### 6.2 Reservation Rules
+
+- A reservation cannot exceed the available filament on its spool.
+- A reservation must reference a valid spool and print request.
+- A released reservation cannot be released again.
+- A fulfilled reservation cannot be fulfilled again.
+- A reservation must not be counted as active after it has been released or fulfilled.
+- Availability must be checked again when a reservation is fulfilled.
+
+Example:
+
+```text
+Current filament:  500g
+Existing reserved: 100g
+Available:         400g
+
+New reservation:  450g
+
+Result: Reject the reservation.
+```
+
+### 6.3 Machine Assignment Rules
+
+- A spool cannot be assigned to two machines simultaneously.
+- A spool already assigned to one machine must be removed before it can be assigned to another.
+- Removing a spool must clear its current assignment.
+- Machine assignment changes must be recorded in the inventory history.
+
+### 6.4 Correction Rules
+
+Historical events should not be silently overwritten.
+
+If an event contains incorrect information, the system should record a compensating correction that references the original event.
+
+The original event remains available for auditing.
+
+The user interface should describe this operation as correcting an event rather than editing or deleting historical inventory.
+
+---
+
+## 7. Reservation and Fulfillment Workflow
+
+### 7.1 Creating a Reservation
+
+When a print request needs filament:
+
+1. The user selects a compatible spool.
+2. The backend calculates the spool's current filament.
+3. The backend calculates existing active reservations.
+4. The backend determines the available filament.
+5. The requested amount is compared with availability.
+6. If sufficient filament exists, a `RESERVATION_CREATED` event is recorded.
+7. If insufficient filament exists, the operation is rejected.
+
+```text
+Print Request
      |
      v
-Validate request shape
+Select Spool
      |
      v
-Calculate current derived state (from events)
+Calculate Availability
      |
      v
-Check business rules against derived state
-     |
-     v
- Valid? ---- No ---> Reject, no event inserted
-     |
-    Yes
-     |
-     v
-Insert immutable event(s)
+Enough Filament?
+   /       \
+  No        Yes
+  |          |
+Reject    Create Reservation
+             |
+             v
+       Update Derived
+        Availability
 ```
 
-### 6.1 Filament Usage
+### 7.2 Multiple Spool Allocations
 
-`FILAMENT_USED` may not reduce a spool's current filament below zero. If
-attempted, reject with the shortfall shown (e.g. "Cannot record 100g of
-usage --- spool only has 80g remaining").
+A print request may require more filament than one spool can provide.
 
-### 6.2 Machine Assignment
+The reservation model supports allocating filament from more than one compatible spool by creating separate reservation records for the same request.
 
-A spool cannot be assigned to a new machine while already assigned to
-another. The prior `REMOVED_FROM_MACHINE` event must exist first.
+For example:
 
-### 6.3 Reservations
+```text
+Print Request: 600g
 
-A `RESERVATION_CREATED` event may not exceed the spool's currently
-available filament (current filament − existing active reservations).
+Spool A: 400g reserved
+Spool B: 200g reserved
 
-### 6.4 Fulfillment (Atomic, Two-Stream Operation)
-
-On `RESERVATION_FULFILLED`:
-
-1.  **Reservation must be active** --- cannot fulfill an already
-    released or already fulfilled reservation.
-2.  **Re-validate availability at fulfillment time** --- do not trust
-    the original reservation-time check; the spool's actual weight may
-    have changed since (e.g. via a correction).
-3.  **Create `FILAMENT_USED`** --- quantity = negative reserved amount,
-    referencing the reservation/fulfillment for traceability.
-4.  **Create `RESERVATION_FULFILLED`** --- marks the planned allocation
-    consumed; does not itself change physical inventory.
-5.  **Single transaction** --- both events commit together or neither
-    persists.
-6.  **No double counting** --- an active reservation is subtracted from
-    availability only while active; once fulfilled it contributes 0 to
-    reserved filament, and the `FILAMENT_USED` event is what reduces
-    actual inventory.
-
-Example transition:
-
-``` text
-Before:
-  Physical filament = 643g
-  Reserved          = 400g
-  Available         = 243g
-
-Fulfill 400g:
-  Physical filament = 243g   <- FILAMENT_USED -400g
-  Reserved          = 0g     <- RESERVATION_FULFILLED
-  Available         = 243g
+Total reserved: 600g
 ```
 
-### 6.5 Corrections
+Each spool must independently have enough available filament for its allocation.
 
-Mistakes are never fixed by editing/deleting the original event. A
-`SPOOL_CORRECTION` event is inserted with a `related_event_id` pointing
-to the event being corrected and a note explaining why. The UI presents
-this as "Correct Event," never "Edit Event."
+The sum of active allocations should be visible when determining whether the request has enough filament reserved.
 
-## 7. Transaction & Concurrency Rules
+### 7.3 Reservation Release
 
--   Validation ("check current state") and the resulting insert must
-    happen inside a single database transaction --- not as two
-    independent calls. A gap between check and insert would allow two
-    concurrent requests to both read "available" and both be approved
-    against filament that only exists once.
--   SQLite's transaction behavior is appropriate for the expected
-    initial scale when writes are handled carefully. Write contention
-    and transaction boundaries should still be tested under realistic
-    concurrent use.
--   Fulfillment's two-event write (Section 6.4) is a single transaction
-    by the same rule.
+A reservation may need to be released if a request is cancelled, changed, or no longer requires the allocated filament.
 
-## 8. Database Schema
+When a reservation is released:
 
-Tables: `materials`, `spools`, `machines`, `print_requests`,
-`inventory_events`, `reservation_events`. See Section 3 (stable
-entities) and Section 4 (event streams) for field-level detail.
+1. The backend verifies that the reservation is active.
+2. A `RESERVATION_RELEASED` event is recorded.
+3. The reservation is no longer included in the active reserved total.
+4. Available filament is recalculated.
 
-No `current_weight` or `current_machine_id` column exists on `spools`
---- those are always derived, never stored, so there is no way for
-stored state and event history to disagree.
+Releasing a reservation does not change physical filament inventory.
 
-## 9. API Operations (Initial Set)
+### 7.4 Reservation Fulfillment
 
-``` text
-POST   /spools                     create spool (+ SPOOL_CREATED event)
-GET    /spools                     list spools with derived state
-GET    /spools/{id}                spool detail + history
-POST   /spools/{id}/weight         record WEIGHT_ADJUSTMENT / FILAMENT_USED
-POST   /spools/{id}/correct        record SPOOL_CORRECTION
-POST   /spools/{id}/assign         ASSIGNED_TO_MACHINE
-POST   /spools/{id}/unassign       REMOVED_FROM_MACHINE
-POST   /machines                   create machine
-GET    /machines                   list with current assignment
+Fulfillment is the point where planned filament usage becomes physical inventory usage.
 
-POST   /requests                   create print request
-POST   /requests/{id}/reserve      RESERVATION_CREATED
-POST   /requests/{id}/release      RESERVATION_RELEASED
-POST   /requests/{id}/fulfill      atomic RESERVATION_FULFILLED + FILAMENT_USED
+The operation must update both event streams.
+
+When a reservation is fulfilled:
+
+1. Verify that the reservation exists.
+2. Verify that the reservation is still active.
+3. Recalculate the spool's current filament and availability.
+4. Verify that the reserved amount can still be consumed.
+5. Create a `FILAMENT_USED` inventory event with a negative quantity.
+6. Create a `RESERVATION_FULFILLED` event.
+7. Commit both events together in one database transaction.
+
+Both events must succeed or neither should be saved.
+
+#### Fulfillment Example
+
+Before fulfillment:
+
+```text
+Physical filament: 643g
+Reserved filament: 400g
+Available filament: 243g
 ```
 
-This is the initial API contract. The running application's OpenAPI
-documentation at `/docs` is the source of truth for endpoints currently
-implemented and exposed.
+After fulfilling the 400g reservation:
 
-## 10. Testing Requirements and Release Sequence
-
-Tests are written against the invariants and business rules above:
-
-``` text
-✓ Creating a 1kg spool produces 1kg inventory
-✓ Using 100g leaves 900g
-✓ Using 1,001g is rejected
-✓ Correcting a usage event changes derived inventory
-✓ Assigning a spool to Printer #1 works
-✓ Assigning the same spool to Printer #2 is rejected
-✓ Removing the spool allows reassignment
-✓ Creating a 400g reservation succeeds with 500g available
-✓ Creating another 200g reservation is rejected when only 100g remains
-✓ Releasing a reservation restores availability
-✓ Fulfilling a reservation consumes the appropriate inventory
-✓ Fulfilling a reservation always produces exactly one corresponding
-  FILAMENT_USED event, atomically (both succeed or both fail)
-✓ An already-fulfilled reservation cannot be fulfilled again
-✓ An already-released reservation cannot be released again
-✓ Events cannot be edited or deleted
-✓ Two simultaneous reservations cannot overbook the same spool
+```text
+Physical filament: 243g
+Reserved filament:   0g
+Available filament: 243g
 ```
 
-### Release Sequence
+The reservation no longer reduces availability because the corresponding physical usage has now been recorded.
 
-``` text
-0.1  Foundation      — schema, event model, derivation logic, core tests
-0.2  Inventory UI    — view/search/add spools, assign/remove, low-stock
-0.3  Print Requests  — request -> check -> reserve workflow
-0.4  QR workflow     — /spools/{id} pages reachable via printed QR codes
-0.5  History polish  — history views, dashboard, error/empty/loading states
-1.0  Teacher handoff — usable application deployed on Raspberry Pi for local
-                       lab use and real-world feedback
+This prevents the same filament from being counted twice.
+
+---
+
+## 8. Transaction and Concurrency Rules
+
+Inventory validation and database writes must be handled safely.
+
+### 8.1 Transaction Boundaries
+
+The backend must not perform an availability check and then insert an event as two unrelated operations.
+
+The validation and resulting database changes should occur within a single transaction.
+
+Otherwise, two requests could both read the same available quantity and both attempt to reserve it.
+
+Example:
+
+```text
+Available filament: 500g
+
+Request A checks availability: 500g
+Request B checks availability: 500g
+
+Request A reserves: 400g
+Request B reserves: 400g
+
+Without safe transaction handling:
+Total reserved = 800g
 ```
 
-## 11. Production Deployment
+This would over-commit the spool.
 
-### 11.1 Deployment Hardware and Operating System
+### 8.2 Required Behavior
 
-The production host is a Raspberry Pi 3 Model B.
+- Validate the current state before inserting events.
+- Keep related writes in the same transaction.
+- Roll back the transaction if any part of the operation fails.
+- Recalculate availability when creating and fulfilling reservations.
+- Prevent duplicate fulfillment.
+- Test concurrent reservation attempts.
 
-  Component          Specification
-  ------------------ --------------------------
-  Device             Raspberry Pi 3 Model B
-  Processor          Quad-core ARM Cortex-A53
-  RAM                1 GB
-  Storage            64 GB microSD card
-  Operating System   Raspberry Pi OS 32-bit
-  Python             3.13.4
+SQLite is suitable for the expected initial workload, but write contention and transaction behavior must still be tested.
 
-The deployed system uses the existing 32-bit operating system. The Pi's
-limited memory is considered when choosing how the application is built
-and run.
+### 8.3 Fulfillment Atomicity
 
-### 11.2 Production Components
+The following operations must be atomic:
 
-  -----------------------------------------------------------------------
-  Component                           Responsibility
-  ----------------------------------- -----------------------------------
-  Raspberry Pi OS                     Operating system, hardware,
-                                      filesystem, networking, and
-                                      processes
+```text
+RESERVATION_FULFILLED
+          +
+FILAMENT_USED
+          |
+          v
+     One Transaction
+          |
+      +---+---+
+      |       |
+    Commit  Rollback
+```
 
-  Nginx                               Serves the production frontend and
-                                      reverse-proxies API requests
+A fulfillment must never leave the reservation marked as fulfilled without recording its corresponding physical filament usage.
 
-  React production build              Browser interface compiled with
-                                      Vite on a separate development
-                                      computer
+---
 
-  Uvicorn                             ASGI server that runs the FastAPI
-                                      application
+## 9. Print Request Lifecycle
 
-  FastAPI                             API endpoints, validation, and
-                                      business rules
+Print requests have a status that describes their progress.
 
-  SQLAlchemy                          Python database access and ORM
+Initial status model:
 
-  SQLite                              Local persistent application
-                                      database
+```text
+Pending
+   |
+   v
+Approved
+   |
+   v
+Printing
+   |
+   v
+Complete
+```
 
-  systemd                             Starts and supervises the backend
-                                      service
+A request may also be rejected.
 
-  Chromium                            Local full-screen kiosk interface
-  -----------------------------------------------------------------------
+The backend should validate status changes rather than accepting arbitrary status values from the frontend.
 
-### 11.3 Request Flow
+### 9.1 Status Responsibilities
 
-1.  A user opens the application in Chromium or another browser using
-    the Raspberry Pi's host address.
-2.  Nginx receives the HTTP request.
-3.  For frontend routes and static assets, Nginx serves the production
-    React build.
-4.  For API routes, Nginx forwards the request to Uvicorn on
-    `127.0.0.1:8000`.
-5.  FastAPI validates the request and executes the relevant application
-    logic.
-6.  SQLAlchemy performs the required database operations against SQLite.
-7.  The response returns through Uvicorn and Nginx to the client
-    browser.
+| Status | Meaning |
+|---|---|
+| `Pending` | The request has been submitted and is awaiting review. |
+| `Approved` | The request has been accepted for printing. |
+| `Printing` | The print is currently in progress. |
+| `Complete` | The print has finished. |
+| `Rejected` | The request was not accepted. |
 
-The backend is bound to the loopback interface so client devices use
-Nginx as the application entry point rather than connecting directly to
-the backend port.
+Reservation handling should remain separate from request status.
 
-### 11.4 Frontend Build and Deployment
+For example, changing a request's status should not automatically consume filament unless the corresponding fulfillment operation is explicitly performed.
 
-The React frontend is built on a separate development computer. The
-generated production assets are transferred to the Raspberry Pi and
-served by Nginx.
+The application should also ensure that active reservations are handled appropriately when a request is rejected or otherwise cancelled.
 
-This avoids requiring the Raspberry Pi 3 Model B to perform frontend
-compilation, reducing memory and CPU pressure on the production device.
+---
 
-Changes to frontend source code must be rebuilt and the resulting
-production assets redeployed before they appear on the live site.
+## 10. API Design
 
-### 11.5 Backend Process Management
+The frontend communicates with FastAPI through REST API operations.
 
-The FastAPI application is managed as a systemd service and runs in the
-background. The service configuration defines the application user,
-working directory, virtual-environment executable, startup command, and
-restart behavior.
+The following represents the logical API operations in the design. It is not a guarantee that every route below currently exists with exactly this path or method.
 
-The service starts automatically during system boot. Service status and
-logs can be inspected through systemd and the system journal.
+The running application's FastAPI OpenAPI documentation at `/docs` is the source of truth for the implemented API.
 
-### 11.6 Kiosk Operation
+### 10.1 Spool Operations
 
-The Raspberry Pi desktop is configured to launch Chromium in kiosk mode
-and open the locally hosted inventory application.
+| Method | Logical Route | Purpose |
+|---|---|---|
+| POST | `/spools` | Create a spool and record its initial inventory. |
+| GET | `/spools` | Retrieve spools and their derived inventory state. |
+| GET | `/spools/{id}` | Retrieve spool details and history. |
+| POST | `/spools/{id}/weight` | Record a usage or weight adjustment. |
+| POST | `/spools/{id}/correct` | Record a correction. |
+| POST | `/spools/{id}/assign` | Assign a spool to a machine. |
+| POST | `/spools/{id}/unassign` | Remove a spool from a machine. |
 
-This allows the Pi to function as a dedicated inventory workstation with
-a full-screen browser interface. Kiosk mode is a usability feature and
-does not provide authentication or access control.
+### 10.2 Machine Operations
 
-### 11.7 Network Model
+| Method | Logical Route | Purpose |
+|---|---|---|
+| POST | `/machines` | Create a machine. |
+| GET | `/machines` | Retrieve machines and their current assignments. |
 
-The application is intended for local network access. Client devices
-connect to the Raspberry Pi's network address and access the application
-through Nginx.
+### 10.3 Print Request Operations
 
-The backend listens on `127.0.0.1:8000`, so the API is reached through
-the reverse proxy. Availability from another device depends on the
-network permitting client-to-Pi communication.
+| Method | Logical Route | Purpose |
+|---|---|---|
+| POST | `/requests` | Create a print request. |
+| GET | `/requests` | Retrieve print requests. |
+| POST | `/requests/{id}/reserve` | Allocate filament to a request. |
+| POST | `/requests/{id}/release` | Release an active reservation. |
+| POST | `/requests/{id}/fulfill` | Fulfill a reservation and record physical usage. |
 
-The deployment is intended for the lab's local network and is not
-designed to be exposed directly to the public internet.
+### 10.4 API Validation
 
-### 11.8 Hardware and Operational Constraints
+Every operation that changes inventory or reservations must be validated by the backend.
 
-The Raspberry Pi 3 Model B has 1 GB of RAM. The deployment accounts for
-this by:
+The API should return useful error information when an operation fails.
 
--   Building the frontend on a separate computer rather than on the Pi.
--   Running a single Uvicorn worker.
--   Using SQLite rather than a separate database server.
--   Serving static assets directly through Nginx.
--   Keeping the backend bound to the local loopback interface.
--   Avoiding unnecessary processes on the Pi.
+Examples include:
 
-### 11.9 Persistence, Backups, and Recovery
+- Insufficient available filament.
+- Spool does not exist.
+- Machine does not exist.
+- Spool is already assigned.
+- Reservation is no longer active.
+- Reservation has already been fulfilled.
+- Requested quantity is invalid.
 
-The SQLite database is stored locally on the Raspberry Pi and must
-persist across application and system restarts.
+The frontend should display these errors in a way that helps the user understand what needs to be corrected.
 
-The live database must not be committed to the source repository.
-Backups should be created regularly, stored separately from the live
-database, and copied off the Raspberry Pi to protect against microSD
-failure.
+---
 
-A backup procedure is not considered complete until restoration has been
-tested against a separate database file or test environment.
+## 11. User Interface Design
 
-### 11.10 Deployment Verification
+The frontend is built with React and TypeScript.
 
-The following deployment checks have been completed:
+Its purpose is to make inventory and print-request operations understandable to students and teachers without requiring them to interact directly with the database or API.
 
--   [x] FastAPI runs successfully on the Raspberry Pi.
--   [x] The production frontend is served by Nginx.
--   [x] Nginx forwards API requests to FastAPI.
--   [x] SQLite stores application data locally.
--   [x] The backend is managed by systemd.
--   [x] The backend starts automatically during system boot.
--   [x] Chromium opens the application in kiosk mode.
--   [x] The application is accessible through the intended local network
-    address.
+### 11.1 Main Application Areas
 
-Database backup and restore, access control, and reliability should
-continue to be reviewed as part of normal operation.
+The application includes the following functional areas:
+
+- **Dashboard:** Provides an overview of lab inventory and operations.
+- **Inventory:** Displays individual filament spools and their current derived state.
+- **Machines:** Displays available printers and their current spool assignments.
+- **Print Requests:** Displays requests and their workflow statuses.
+- **Inventory History:** Allows users to review recorded inventory changes.
+
+The exact layout and components may change as the application develops.
+
+### 11.2 Inventory Display
+
+Inventory information should make it possible to understand:
+
+- Which material and color a spool contains.
+- How much filament remains.
+- How much filament is reserved.
+- How much filament is available.
+- Whether the spool is assigned to a machine.
+- Whether the spool has reached its low-stock threshold.
+
+The displayed values must come from the backend's derived state.
+
+### 11.3 Error and Loading States
+
+The frontend should not assume that every API request succeeds.
+
+It should provide appropriate feedback for:
+
+- Loading data.
+- Empty inventory or request lists.
+- Failed API requests.
+- Invalid form submissions.
+- Insufficient filament.
+- Failed reservation operations.
+- Successful inventory changes.
+
+This is particularly important because the application may be accessed from multiple devices on the local network.
+
+---
+
+## 12. Authentication and User Identification
+
+The initial design is intended for a small school lab.
+
+It uses a simple named-user selection and an administrator credential for teacher-only operations rather than a full user-account system.
+
+The named-user selection provides context for recording who performed an operation.
+
+It should not be treated as equivalent to secure authentication.
+
+Teacher-only actions must be protected by the backend, not merely hidden or disabled in the frontend.
+
+If the application becomes accessible to a wider audience or is exposed beyond the intended local network, its authentication and authorization model should be reviewed and strengthened.
+
+---
+
+## 13. Data Integrity and Persistence
+
+### 13.1 Persistent Storage
+
+SQLite stores the application's persistent data.
+
+The database must retain information across:
+
+- Browser refreshes.
+- Backend restarts.
+- Raspberry Pi restarts.
+- Frontend updates.
+- Application redeployments.
+
+The live database must be stored separately from generated frontend files and source-code updates.
+
+### 13.2 Data That Must Be Preserved
+
+The following information is important to the operation of the system:
+
+- Materials.
+- Spools.
+- Machines.
+- Print requests.
+- Inventory events.
+- Reservation events.
+- Historical relationships between requests, spools, and events.
+
+Losing the event history would make it impossible to reconstruct inventory accurately.
+
+### 13.3 Database Backups
+
+The production database should be backed up regularly.
+
+Backups should be stored separately from the live database, and important backups should be copied off the Raspberry Pi.
+
+A backup procedure should be tested by restoring a backup to a separate database file or test environment.
+
+Deployment-specific backup and restoration commands belong in `DEPLOYMENT.md`.
+
+### 13.4 Source Control
+
+The following should not be committed to the repository:
+
+- The live SQLite database.
+- Database backups containing production data.
+- Virtual environments.
+- Frontend dependency directories.
+- Generated frontend build files when they are not intentionally tracked.
+- Local environment files containing credentials or secrets.
+
+---
+
+## 14. Testing Requirements
+
+Testing should focus on the business rules and inventory invariants.
+
+The following cases define important expected behavior.
+
+### 14.1 Inventory Tests
+
+- [ ] Creating a 1,000g spool produces 1,000g of current inventory.
+- [ ] Recording 100g of usage leaves 900g.
+- [ ] Recording usage greater than the remaining quantity is rejected.
+- [ ] A weight adjustment correctly changes derived inventory.
+- [ ] Correcting an event changes the derived inventory without deleting the original.
+- [ ] Current inventory cannot become negative.
+
+### 14.2 Machine Tests
+
+- [ ] Assigning a spool to a printer succeeds.
+- [ ] Assigning the same spool to a second printer is rejected while it remains assigned.
+- [ ] Removing a spool clears its assignment.
+- [ ] A removed spool can be assigned to another printer.
+- [ ] Machine assignment history is preserved.
+
+### 14.3 Reservation Tests
+
+- [ ] Creating a reservation within available inventory succeeds.
+- [ ] Creating a reservation greater than available inventory is rejected.
+- [ ] Multiple reservations cannot collectively exceed available inventory.
+- [ ] Releasing an active reservation restores availability.
+- [ ] A released reservation cannot be released again.
+- [ ] A fulfilled reservation cannot be fulfilled again.
+- [ ] A fulfilled reservation is no longer counted as reserved filament.
+- [ ] A request can have multiple spool allocations when sufficient compatible inventory exists.
+
+### 14.4 Fulfillment Tests
+
+- [ ] Fulfillment creates a corresponding `FILAMENT_USED` event.
+- [ ] Fulfillment creates a corresponding `RESERVATION_FULFILLED` event.
+- [ ] Both events are committed atomically.
+- [ ] If either operation fails, neither event is persisted.
+- [ ] Fulfillment rechecks availability before consuming filament.
+- [ ] Fulfillment cannot happen twice for the same reservation.
+
+### 14.5 Request Tests
+
+- [ ] A new request receives the correct initial status.
+- [ ] Invalid status transitions are rejected.
+- [ ] Rejected requests do not continue to consume active reservations.
+- [ ] Request status changes do not silently consume physical inventory.
+
+### 14.6 Concurrency Tests
+
+- [ ] Two simultaneous reservation attempts cannot overbook the same spool.
+- [ ] Simultaneous fulfillment attempts cannot fulfill the same reservation twice.
+- [ ] Database transactions roll back correctly when an operation fails.
+
+### 14.7 Deployment Tests
+
+Deployment-specific verification is maintained in `DEPLOYMENT.md`.
+
+The production application should be checked after updates to confirm that:
+
+- The frontend loads.
+- API requests succeed.
+- Inventory data is still present.
+- Existing requests and reservations remain available.
+- The backend starts correctly.
+- The database remains writable.
+
+---
+
+## 15. Release Strategy
+
+The project follows a usable-release-driven approach.
+
+The goal is to maintain a working application while improving it through testing and real lab use.
+
+The following sequence describes the intended feature progression rather than requiring every feature to be completed before the application can be used.
+
+| Release | Focus | Description |
+|---|---|---|
+| 0.1 | Foundation | Database structure, event model, inventory calculations, and core validation. |
+| 0.2 | Inventory | View, search, and add spools; assign and remove spools; display low-stock information. |
+| 0.3 | Print Requests | Create requests and manage filament reservations. |
+| 0.4 | QR Workflow | Make spool details accessible through printed QR codes. |
+| 0.5 | History and Dashboard | Improve history views, dashboard information, and interface feedback. |
+| 1.0 | Teacher Handoff | Deploy a usable application to the Raspberry Pi for local lab use. |
+
+Version 1.0 is deployed on the Raspberry Pi and serves as the working foundation for continued improvements.
+
+Future changes should be tested before being deployed to the production system.
+
+---
+
+## 16. Future Improvements
+
+The following are possible improvements to consider as the application develops. They should not be treated as implemented features unless they are confirmed in the application.
+
+### 16.1 Improved Filament Allocation
+
+Improve the process of allocating filament to print requests.
+
+Potential improvements include:
+
+- Allowing another compatible spool to be selected when the originally reserved spool is unavailable.
+- Allowing a request's allocation to be split across multiple spools.
+- Recalculating availability when a reservation changes.
+- Clearly notifying the user when an allocation changes.
+- Preventing the system from silently changing a request's allocation.
+
+Any replacement or additional allocation must be recorded through the reservation event system.
+
+### 16.2 Improved Inventory History
+
+Potential improvements include:
+
+- Better filtering and searching of inventory events.
+- Clearer correction history.
+- More detailed explanations of why inventory changed.
+- Easier navigation between a spool, its events, and related print requests.
+
+### 16.3 Improved Request Management
+
+Potential improvements include:
+
+- More detailed request status handling.
+- Better visibility into which spools are allocated to a request.
+- Clearer handling of rejected or cancelled requests.
+- Better feedback when a request does not have enough filament reserved.
+
+### 16.4 Reporting and Dashboard Improvements
+
+Potential improvements include:
+
+- More detailed low-stock reporting.
+- Inventory summaries by material and color.
+- Better visibility into printer assignments.
+- More useful request activity summaries.
+
+### 16.5 Authentication Improvements
+
+If the application requires more users or broader network access, consider a stronger user-account and role-based permission system.
+
+Any changes should preserve the simplicity appropriate for the lab's actual requirements.
+
+---
+
+## 17. Production Deployment Reference
+
+The production application runs on a Raspberry Pi 3 Model B.
+
+The deployment uses:
+
+- Raspberry Pi OS 32-bit.
+- Python 3.13.4.
+- Nginx to serve the production frontend and proxy API requests.
+- Uvicorn to run FastAPI.
+- systemd to manage the backend service.
+- SQLite for persistent application data.
+- Chromium kiosk mode for the local workstation interface.
+
+The React frontend is built on a separate development computer and transferred to the Raspberry Pi.
+
+The backend is accessed through Nginx and listens on the Pi's loopback interface.
+
+The application is intended for local lab network use, not direct public-internet exposure.
+
+The detailed deployment architecture, installation steps, Nginx configuration, systemd service, frontend update procedure, troubleshooting, and database maintenance instructions are maintained in:
+
+**`DEPLOYMENT.md`**
+
+This separation keeps the design specification focused on application behavior and data integrity while keeping operating-system and deployment instructions in their own document.
+
+---
+
+## 18. Source of Truth
+
+This document describes the intended architecture, domain model, and business rules of the application.
+
+For implementation details, use the following sources:
+
+| Information | Source of Truth |
+|---|---|
+| Application architecture and design principles | `DESIGN.md` |
+| Raspberry Pi setup and deployment | `DEPLOYMENT.md` |
+| Project overview and development setup | `README.md` |
+| Actual API routes and request schemas | FastAPI `/docs` |
+| Actual database structure | SQLAlchemy models and database schema |
+| Actual frontend behavior | React application source |
+| Actual backend behavior | FastAPI application source |
+
+If a design description and the running application disagree, verify the implementation before changing the documentation.
+
+The design should be updated whenever a significant architectural or business-rule change is made.
