@@ -101,6 +101,7 @@ def create_request(
         print_request.project_name = request_data.project_name
         print_request.material_id = material.id
         print_request.amount_grams = request_data.amount_grams
+        print_request.hours_needed = request_data.hours_needed
         print_request.color_count = request_data.color_count
         print_request.status = PrintRequestStatus.PENDING
         print_request.machine_id = None
@@ -112,6 +113,7 @@ def create_request(
             project_name=request_data.project_name,
             material_id=material.id,
             amount_grams=request_data.amount_grams,
+            hours_needed=request_data.hours_needed,
             color_count=request_data.color_count,
             status=PrintRequestStatus.PENDING,
         )
@@ -126,6 +128,7 @@ def create_request(
         project_name=print_request.project_name,
         material_id=print_request.material_id,
         amount_grams=print_request.amount_grams,
+        hours_needed=print_request.hours_needed,
         color_count=print_request.color_count,
         status=print_request.status,
         machine_id=print_request.machine_id,
@@ -150,6 +153,7 @@ def list_requests(db: Session = Depends(get_db)) -> list[PrintRequestOut]:  # no
             project_name=r.project_name,
             material_id=r.material_id,
             amount_grams=r.amount_grams,
+            hours_needed=r.hours_needed,
             color_count=r.color_count,
             status=r.status,
             machine_id=r.machine_id,
@@ -197,6 +201,7 @@ def get_request(
         project_name=print_request.project_name,
         material_id=print_request.material_id,
         amount_grams=print_request.amount_grams,
+        hours_needed=print_request.hours_needed,
         color_count=print_request.color_count,
         status=print_request.status,
         machine_id=print_request.machine_id,
@@ -506,6 +511,7 @@ def update_request_status(
         project_name=print_request.project_name,
         material_id=print_request.material_id,
         amount_grams=print_request.amount_grams,
+        hours_needed=print_request.hours_needed,
         color_count=print_request.color_count,
         status=print_request.status,
         machine_id=print_request.machine_id,
@@ -570,6 +576,7 @@ def complete_request(
         project_name=print_request.project_name,
         material_id=print_request.material_id,
         amount_grams=print_request.amount_grams,
+        hours_needed=print_request.hours_needed,
         color_count=print_request.color_count,
         status=print_request.status,
         machine_id=print_request.machine_id,
@@ -619,6 +626,7 @@ def update_request(
             project_name=update_data.project_name,
             material_id=material.id,
             amount_grams=update_data.amount_grams,
+            hours_needed=update_data.hours_needed,
             color_count=update_data.color_count,
         )
         db.refresh(print_request)
@@ -631,6 +639,7 @@ def update_request(
         project_name=print_request.project_name,
         material_id=print_request.material_id,
         amount_grams=print_request.amount_grams,
+        hours_needed=print_request.hours_needed,
         color_count=print_request.color_count,
         status=print_request.status,
         machine_id=print_request.machine_id,

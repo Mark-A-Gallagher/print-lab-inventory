@@ -62,6 +62,13 @@ with engine.begin() as connection:
             connection.execute(
                 text("ALTER TABLE print_requests ADD COLUMN machine_id INTEGER")
             )
+        if "hours_needed" not in columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE print_requests "
+                    "ADD COLUMN hours_needed REAL NOT NULL DEFAULT 1.0"
+                )
+            )
         if "is_deleted" not in columns:
             connection.execute(
                 text(

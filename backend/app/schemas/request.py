@@ -24,6 +24,7 @@ class PrintRequestCreate(BaseModel):
     material_type: str | None = None
     material_color: str | None = Field(default=None, max_length=50)
     amount_grams: int = Field(gt=0)
+    hours_needed: float = Field(default=1.0, gt=0)
     color_count: int = Field(default=1, ge=1, le=20)
 
 
@@ -41,6 +42,7 @@ class PrintRequestOut(BaseModel):
     material_type: str | None = None
     material_color: str | None = None
     amount_grams: int
+    hours_needed: float = 1.0
     color_count: int
     status: PrintRequestStatus
     machine_id: int | None = None
@@ -62,6 +64,7 @@ class PrintRequestUpdate(BaseModel):
     material_type: str | None = None
     material_color: str | None = Field(default=None, max_length=50)
     amount_grams: int = Field(gt=0)
+    hours_needed: float = Field(default=1.0, gt=0)
     color_count: int = Field(default=1, ge=1, le=20)
 
 

@@ -642,6 +642,7 @@ def edit_print_request(
     project_name: str,
     material_id: int,
     amount_grams: int,
+    hours_needed: float,
     color_count: int,
 ) -> list[dict]:
     """Edit an unfinished ticket and keep active reservations compatible."""
@@ -755,6 +756,7 @@ def edit_print_request(
     print_request.project_name = project_name
     print_request.material_id = material_id
     print_request.amount_grams = amount_grams
+    print_request.hours_needed = hours_needed
     print_request.color_count = color_count
     db.commit()
     db.refresh(print_request)

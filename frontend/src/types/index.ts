@@ -42,6 +42,7 @@ export type PrintRequest = {
     material_type?: string | null;
     material_color?: string | null;
     amount_grams: number;
+    hours_needed?: number;
     color_count: number;
     status: "Pending" | "Approved" | "Printing" | "Complete" | "Rejected";
     machine_id: number | null;
@@ -72,6 +73,7 @@ export type PrintRequestCreate = {
     project_name: string;
     material_id?: number;
     amount_grams: number;
+    hours_needed: number;
     color_count: number;
     material_type?: string;
     material_color?: string;

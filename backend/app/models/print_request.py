@@ -6,7 +6,7 @@
 from enum import Enum
 
 from sqlalchemy import Boolean, Enum as SQLEnum
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import ForeignKey, Integer, String, Float
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -53,6 +53,9 @@ class PrintRequest(Base):
 
     # Amount of filament required, measured in grams.
     amount_grams: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    # Estimated time required to complete the print, in hours.
+    hours_needed: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
 
     # Current status of the request.
     #

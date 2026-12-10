@@ -191,6 +191,7 @@ export default function PrintRequests() {
                                                 <p className="amount">Ticket #{req.id}</p>
                                                 <p className="amount">Total Filament: {req.amount_grams}g</p>
                                                 <p className="amount">Colors: {req.color_count}</p>
+                                                <p className="amount">Hours Needed: {req.hours_needed}h</p>
                                                 {isReserved && (
                                                     <div className="ticket-reservations">
                                                         <strong>Reserved From:</strong>
@@ -278,6 +279,7 @@ export default function PrintRequests() {
                                                 <h4>{req.project_name}</h4>
                                                 <p className="by">by {req.requested_by}</p>
                                                 <p className="amount">Ticket #{req.id}</p>
+                                                <p className="amount">Hours Needed: {req.hours_needed}h</p>
                                                 <p className={`status status-${req.status.toLowerCase()}`}>
                                                     {req.status}
                                                 </p>
@@ -329,9 +331,8 @@ export default function PrintRequests() {
                                         <div key={req.id} className="request-card completed">
                                             <h4>{req.project_name}</h4>
                                             <p className="by">by {req.requested_by}</p>
-                                            <p className={`status status-${req.status.toLowerCase()}`}>
-                                                {req.status}
-                                            </p>
+                                            <p className="amount">Ticket #{req.id}</p>
+                                            <p className="amount">Hours Needed: {req.hours_needed}h</p>
                                             <div className="ticket-card-actions">
                                                 <button type="button" className="ticket-action" disabled title="Completed tickets cannot be edited">
                                                     Edit

@@ -31,6 +31,7 @@ export default function PrintRequestForm({
         requested_by: initialTicket?.requested_by || "",
         project_name: initialTicket?.project_name || "",
         amount_grams: initialTicket?.amount_grams || 100,
+        hours_needed: initialTicket?.hours_needed ?? 1,
         color_count: initialTicket?.color_count || 1,
         material_type: initialTicket?.material_type ?? "PLA",
     });
@@ -52,6 +53,7 @@ export default function PrintRequestForm({
             project_name: initialTicket.project_name,
             material_type: initialTicket.material_type ?? "PLA",
             amount_grams: initialTicket.amount_grams,
+            hours_needed: initialTicket.hours_needed ?? 1,
             color_count: initialTicket.color_count,
         });
     }, [initialTicket]);
@@ -66,6 +68,7 @@ export default function PrintRequestForm({
             [name]:
                 name === "id" ||
                     name === "amount_grams" ||
+                    name === "hours_needed" ||
                     name === "color_count"
                     ? Number(value)
                     : value,
@@ -87,6 +90,7 @@ export default function PrintRequestForm({
                     project_name: formData.project_name,
                     material_type: formData.material_type,
                     amount_grams: formData.amount_grams,
+                    hours_needed: formData.hours_needed,
                     color_count: formData.color_count,
                 });
                 onSuccess(updated, reservationReset);
@@ -96,6 +100,7 @@ export default function PrintRequestForm({
                     project_name: formData.project_name,
                     material_type: formData.material_type,
                     amount_grams: formData.amount_grams,
+                    hours_needed: formData.hours_needed,
                     color_count: formData.color_count,
                 });
                 onSuccess(created, false);
@@ -173,6 +178,20 @@ export default function PrintRequestForm({
                     type="number"
                     min="1"
                     value={formData.color_count}
+                    onChange={handleChange}
+                    required
+                />
+            </div>
+
+            <div className="form-group">
+                <label htmlFor="hours_needed">Hours Needed *</label>
+                <input
+                    id="hours_needed"
+                    name="hours_needed"
+                    type="number"
+                    min="0.1"
+                    step="0.1"
+                    value={formData.hours_needed}
                     onChange={handleChange}
                     required
                 />
