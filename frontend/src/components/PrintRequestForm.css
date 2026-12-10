@@ -80,7 +80,7 @@
     gap: 0.75rem;
 }
 
-.time-needed-fields > div {
+.time-needed-fields>div {
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
