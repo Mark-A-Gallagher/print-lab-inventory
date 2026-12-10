@@ -204,7 +204,7 @@ export default function PrintRequests() {
                                                                     const currentMachine = machines.find((machine) => machine.id === spool.current_machine_id);
                                                                     return (
                                                                         <span className="spool-location">
-                                                                            {" "}— Currently on {currentMachine?.name ?? `Machine #${spool.current_machine_id}`}
+                                                                            {" "}— Currently on {currentMachine?.name ?? "Unknown Machine"}
                                                                         </span>
                                                                     );
                                                                 })()}
@@ -295,7 +295,7 @@ export default function PrintRequests() {
                                                 )}
                                                 {req.machine_id && (
                                                     <p className="ticket-machine">
-                                                        Running on: {machines.find((machine) => machine.id === req.machine_id)?.name ?? `Machine #${req.machine_id}`}
+                                                        Running on: {machines.find((machine) => machine.id === req.machine_id)?.name ?? "Unknown Machine"}
                                                     </p>
                                                 )}
                                                 <button

@@ -90,7 +90,10 @@ export default function Dashboard() {
                     <ul className="assignment-list">
                         {assignedSpools.map((spool) => (
                             <li key={spool.id}>
-                                Spool #{spool.id} → Machine #{spool.current_machine_id} (
+                                Spool #{spool.id} →{" "}
+                                {machines.find(
+                                    (machine) => machine.id === spool.current_machine_id
+                                )?.name ?? "Unknown Machine"} (
                                 {spool.current_weight.toFixed(1)}g)
                             </li>
                         ))}

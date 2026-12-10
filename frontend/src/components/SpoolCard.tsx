@@ -7,12 +7,14 @@ import "./SpoolCard.css";
 interface SpoolCardProps {
     spool: Spool;
     material?: Material;
+    machineName?: string;
     onClick?: (id: number) => void;
 }
 
 export default function SpoolCard({
     spool,
     material,
+    machineName,
     onClick,
 }: SpoolCardProps) {
     const handleClick = () => onClick?.(spool.id);
@@ -61,7 +63,7 @@ export default function SpoolCard({
 
             {spool.current_machine_id && (
                 <div className="machine-info">
-                    Assigned to Machine #{spool.current_machine_id}
+                    Assigned to {machineName ?? "Unknown Machine"}
                 </div>
             )}
         </div>

@@ -4,13 +4,14 @@ import { api } from "../api/client";
 import SpoolCard from "../components/SpoolCard";
 import Modal from "../components/Modal";
 import SpoolForm from "../components/SpoolForm";
-import type { Spool } from "../types";
+import type { Machine, Spool } from "../types";
 import { filterSpoolsByColor } from "../utils/spoolSearch";
 import "./Inventory.css";
 
 export default function Inventory() {
     const navigate = useNavigate();
     const [spools, setSpools] = useState<Spool[]>([]);
+    const [machines, setMachines] = useState<Machine[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [searchTerm, setSearchTerm] = useState("");
@@ -18,6 +19,7 @@ export default function Inventory() {
 
     useEffect(() => {
         loadSpools();
+        loadMachines();
     }, []);
 
     const loadSpools = async () => {
@@ -28,6 +30,19 @@ export default function Inventory() {
             setSpools(data);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Failed to load spools");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const loadMachines = async () => {
+        try {
+            setError(null);
+            setLoading(true);
+            const data = await api.getMachines();
+            setMachines(data);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to load machines");
         } finally {
             setLoading(false);
         }
@@ -72,6 +87,9 @@ export default function Inventory() {
                             <SpoolCard
                                 key={spool.id}
                                 spool={spool}
+                                machineName={machines.find(
+                                    (machine) => machine.id === spool.current_machine_id
+                                )?.name}
                                 onClick={(id) => navigate(`/spools/${id}`)}
                             />
                         ))}
