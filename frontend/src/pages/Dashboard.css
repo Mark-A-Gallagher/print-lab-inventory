@@ -128,3 +128,76 @@
     background-color: #fadbd8;
     border-radius: 8px;
 }
+
+.workflow-section {
+    background: #ffffff;
+    border: 1px solid #bdc3c7;
+    border-radius: 8px;
+    padding: 1.5rem;
+    margin-bottom: 2rem;
+}
+
+.workflow-section h2 {
+    margin-top: 0;
+    color: #2c3e50;
+}
+
+.workflow-intro {
+    color: #566573;
+    margin: 0 0 1.25rem;
+}
+
+.workflow-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1rem;
+}
+
+.workflow-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.85rem;
+    min-height: 100%;
+    padding: 1rem;
+    border: 1px solid #e1e5e8;
+    border-radius: 8px;
+    background: #f8fafb;
+}
+
+.workflow-number {
+    flex: 0 0 2rem;
+    width: 2rem;
+    height: 2rem;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #3498db;
+    color: #ffffff;
+    font-weight: bold;
+}
+
+.workflow-step h3 {
+    margin: 0 0 0.45rem;
+    color: #2c3e50;
+    font-size: 1rem;
+}
+
+.workflow-step p {
+    margin: 0;
+    color: #566573;
+    line-height: 1.45;
+}
+
+.workflow-statuses {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin-top: 1.25rem;
+    padding-top: 1rem;
+    border-top: 1px solid #ecf0f1;
+    color: #566573;
+}
+
+.workflow-statuses strong {
+    color: #2c3e50;
+}
