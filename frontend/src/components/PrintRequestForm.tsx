@@ -31,7 +31,12 @@ export default function PrintRequestForm({
         requested_by: initialTicket?.requested_by || "",
         project_name: initialTicket?.project_name || "",
         amount_grams: initialTicket?.amount_grams || 100,
-        hours_needed: initialTicket?.hours_needed ?? 1,
+        hours_needed: initialTicket
+            ? Math.floor(Math.round((initialTicket.hours_needed ?? 1) * 60) / 60)
+            : 1,
+        minutes_needed: initialTicket
+            ? Math.round((initialTicket.hours_needed ?? 1) * 60) % 60
+            : 0,
         color_count: initialTicket?.color_count || 1,
         material_type: initialTicket?.material_type ?? "PLA",
     });
@@ -53,7 +58,8 @@ export default function PrintRequestForm({
             project_name: initialTicket.project_name,
             material_type: initialTicket.material_type ?? "PLA",
             amount_grams: initialTicket.amount_grams,
-            hours_needed: initialTicket.hours_needed ?? 1,
+            hours_needed: Math.floor(Math.round((initialTicket.hours_needed ?? 1) * 60) / 60),
+            minutes_needed: Math.round((initialTicket.hours_needed ?? 1) * 60) % 60,
             color_count: initialTicket.color_count,
         });
     }, [initialTicket]);
@@ -69,6 +75,7 @@ export default function PrintRequestForm({
                 name === "id" ||
                     name === "amount_grams" ||
                     name === "hours_needed" ||
+                    name === "minutes_needed" ||
                     name === "color_count"
                     ? Number(value)
                     : value,
@@ -80,6 +87,15 @@ export default function PrintRequestForm({
         setError(null);
         setLoading(true);
 
+        const combinedHours =
+            (formData.hours_needed * 60 + formData.minutes_needed) / 60;
+
+        if (combinedHours <= 0) {
+            setError("Enter at least 1 minute for Time Needed.");
+            setLoading(false);
+            return;
+        }
+
         try {
             if (initialTicket) {
                 const reservationReset =
@@ -90,7 +106,7 @@ export default function PrintRequestForm({
                     project_name: formData.project_name,
                     material_type: formData.material_type,
                     amount_grams: formData.amount_grams,
-                    hours_needed: formData.hours_needed,
+                    hours_needed: combinedHours,
                     color_count: formData.color_count,
                 });
                 onSuccess(updated, reservationReset);
@@ -100,7 +116,7 @@ export default function PrintRequestForm({
                     project_name: formData.project_name,
                     material_type: formData.material_type,
                     amount_grams: formData.amount_grams,
-                    hours_needed: formData.hours_needed,
+                    hours_needed: combinedHours,
                     color_count: formData.color_count,
                 });
                 onSuccess(created, false);
@@ -184,17 +200,37 @@ export default function PrintRequestForm({
             </div>
 
             <div className="form-group">
-                <label htmlFor="hours_needed">Hours Needed *</label>
-                <input
-                    id="hours_needed"
-                    name="hours_needed"
-                    type="number"
-                    min="0.1"
-                    step="0.1"
-                    value={formData.hours_needed}
-                    onChange={handleChange}
-                    required
-                />
+                <label>Time Needed *</label>
+                <div className="time-needed-fields">
+                    <div>
+                        <label htmlFor="hours_needed">Hours</label>
+                        <input
+                            id="hours_needed"
+                            name="hours_needed"
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={formData.hours_needed}
+                            onChange={handleChange}
+                            required
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor="minutes_needed">Minutes</label>
+                        <input
+                            id="minutes_needed"
+                            name="minutes_needed"
+                            type="number"
+                            min="0"
+                            max="59"
+                            step="1"
+                            value={formData.minutes_needed}
+                            onChange={handleChange}
+                            required
+                        />
+                    </div>
+                </div>
+                <small className="field-help">If the estimate includes seconds, round to the nearest minute.</small>
             </div>
 
             <div className="form-group">

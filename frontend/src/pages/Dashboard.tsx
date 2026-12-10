@@ -159,7 +159,9 @@ export default function Dashboard() {
                             <p>
                                 Open <strong>Print Requests</strong> and select <strong>+ Add Request</strong>.
                                 Enter the requester, project name, total filament, color count, filament
-                                material, and hours needed. A new ticket starts in <strong>Pending</strong>.
+                                material, and time needed. Use the separate <strong>Hours</strong> and
+                                <strong> Minutes</strong> fields—if the estimate includes seconds, round
+                                it to the nearest minute. A new ticket starts in <strong>Pending</strong>.
                                 Use <strong>Edit</strong> later only for a Pending or Rejected ticket.
                             </p>
                         </div>

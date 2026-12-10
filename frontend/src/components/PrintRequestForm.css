@@ -74,6 +74,26 @@
     padding: 0.75rem;
 }
 
+.time-needed-fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+}
+
+.time-needed-fields > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.time-needed-fields label {
+    font-size: 0.9rem;
+}
+
+.field-help {
+    color: #64748b;
+}
+
 @media (max-width: 600px) {
     .print-request-form .form-actions {
         flex-direction: column;
